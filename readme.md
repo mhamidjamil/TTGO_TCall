@@ -6,6 +6,16 @@ Queue an SMS or call in Firestore (from the dashboard, or later from a Rails bac
 
 > **Active version: [`/v8`](v8).** Everything else lives in [`/archive`](archive) for reference — including **`archive/v5`, the behavioral source of truth** for legacy phone-number and SMS/call identity rules.
 
+## Carrier SMS plans
+
+The firmware tracks the active bundle on the device SIM. It can recognize a carrier renewal message, record the expiry, remind the operator before the bundle ends, and block ordinary outgoing SMS when the tracked bundle has expired. Calls follow their own rules. Priority verification messages retain their existing bypass for tracking checks, but the SIM still has to be able to send.
+
+Carrier fees, supported bundles, and renewal terms depend on your mobile operator. The firmware does not charge or renew a subscription.
+
+1. Confirm you have an active SIM with a working SMS plan.
+2. Set the package in the dashboard or match the renewal SMS. Check the expiry and allowance before queuing a test message.
+3. Verify the device reports the send result. For expiry handling, see the [package guide](v8/docs/14-PACKAGE-SUBSCRIPTION.md). To use the device with Android, see [Spotwire](https://github.com/innovorix/spotwire).
+
 ## Hardware
 
 | Pin | Role | | Pin | Role |
