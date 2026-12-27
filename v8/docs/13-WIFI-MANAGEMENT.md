@@ -8,7 +8,7 @@ Full guide for configuring, adding, and removing WiFi networks on the TTGO T-Cal
 
 The device maintains a **dynamic list** of saved WiFi networks in LittleFS (`/wifi_nets.json`). On every boot (or reconnect attempt) it tries each network in this order:
 
-1. **Dynamic list** — networks added via dashboard, SMS, or serial (tried in insertion order).
+1. **Dynamic list** of networks added through the dashboard, SMS, or serial, tried in insertion order.
 2. **Legacy fixed slots** — `userWifiSsid1/2` from the old dashboard (backward-compat only).
 3. **Compile-time secrets** — `wifiSsid/wifiPass` and `wifiSsidBackup/wifiPassBackup` from `secrets.h`.
 4. **AP fallback** — starts a hotspot so you can reach the dashboard and add credentials.
@@ -32,54 +32,32 @@ Open `http://<device-ip>:<port>/wifi.html` in a browser while connected to the d
 2. Open `http://192.168.4.1:<port>/wifi.html`.
 3. Enter the new network's SSID and password → **Add & Save**.
 4. Reboot the device (via `/api/reboot` or power-cycle).
-5. Device connects to the new network within 15 seconds.
+5. The device tries earlier saved networks first and gives each network up to 15 seconds.
 
 ---
 
-## Method 2 — SMS Command
+## Method 2 - SMS command
 
-Send an SMS from a number listed in `adminNumbers` or `authenticNumbers`:
+From an authorized number, text `HELP` for the WiFi command formats. The device replies by SMS, so this works while WiFi is down. Normal cellular coverage and SMS balance still apply.
 
-```
-[newwifi: 'SSID', password: 'pass']
-```
-
-The device will:
-1. Validate the sender is admin or authentic.
-2. Save the network to LittleFS.
-3. Confirm via an **ntfy push notification** (free, over data) — it does **NOT** reply by SMS, so no SIM package/balance is needed and no SMS is wasted.
-4. **NOT** push the message to Firestore (passwords are never stored in the cloud).
-5. Delete the command SMS from SIM memory.
-
-To save **and immediately reboot** in one step:
-
-```
-[newwifi: 'SSID', password: 'pass', reboot: true]
+```text
+WIFI ADD New Home|MyCaseSensitivePassword
 ```
 
-The device saves the network, replies, then restarts itself.
+Names and passwords are case-sensitive. The first pipe separates the name from the password. For an open network, send `WIFI ADD New Home|`. The device replies to confirm the save. It tries the saved list at the next boot or reconnect.
 
-**Notes:**
-- The `password:` key is required even for open networks — use an empty string: `password: ''`.
-- Maximum 8 networks in the dynamic list; if the list is full the device replies with an error.
-- Existing network with the same SSID is **updated** (password replaced).
+Use `WIFI REBOOT New Home|MyCaseSensitivePassword` to save and restart in one step. The system tries the earlier saved networks first when they are reachable. The existing `[newwifi: 'SSID', password: 'pass']` format still works. WiFi command contents stay out of the incoming archive and notifications.
 
----
+## Method 3 - Serial commands
 
-## Method 3 — Serial Commands
-
-Connect via serial monitor at 115200 baud:
+Connect at 115200 baud. Type `help` for the full list.
 
 | Command | Effect |
 |---------|--------|
-| `wifi list` | List all saved dynamic networks (SSIDs only, no passwords) |
-| `wifi add <ssid> <pass>` | Add or update a network |
-| `wifi delete <ssid>` | Remove a network (case-insensitive match) |
-| `wifi clear` | Remove all saved dynamic networks |
-
-**Note:** SSIDs containing spaces cannot be added via serial — use the dashboard or SMS for those.
-
----
+| `wifi list` | List saved network names without passwords |
+| `wifi add New Home\|MyCaseSensitivePassword` | Save or update a network, preserving case and spaces |
+| `wifi delete <ssid>` | Remove a saved network by name |
+| `wifi clear` | Remove the dynamic list |
 
 ## RTDB Reporting
 

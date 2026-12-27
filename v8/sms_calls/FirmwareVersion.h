@@ -1,0 +1,4 @@
+#ifndef V8_FIRMWARE_VERSION_H
+#define V8_FIRMWARE_VERSION_H
+#define TTGO_FIRMWARE_VERSION "8.6.2"
+#endif

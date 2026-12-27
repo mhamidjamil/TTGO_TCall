@@ -1,5 +1,16 @@
 # v8 Server / App Enqueue Guide
 
+## Oracle delivery in V8
+
+New applications submit outgoing SMS to the Oracle HTTPS API. Oracle owns scheduling, limits and retry decisions. The module subscribes to its own job topic over verified TLS, records a send attempt before contacting the modem and reports the outcome to Oracle. See the [device protocol](https://github.com/mhamidjamil/sms-gateway/blob/main/docs/device-protocol.md).
+
+Provisioned Oracle-only builds skip Firebase pending SMS queries, the legacy send batch and its recovery query. Firebase calls, incoming records and settings still run. An unprovisioned build keeps the legacy queue active. During a gradual migration, the operator can enable the separate legacy SMS queue in the local build settings. During that overlap, the legacy SMS queue is checked at most every 30 seconds, with the current call interval preserved. Each producer must select a single queue for each send.
+
+Oracle receives a confirmed modem acknowledgment or a definite rejection. A timeout after handing the message to the modem is unconfirmed. Replaying that attempt or rebooting cannot trigger another modem submission. The physical module can acknowledge simulation jobs without touching the modem.
+
+The rest of this guide describes the legacy Firebase contract.
+
+
 How a backend (Rails, etc.) or the dashboard enqueues SMS and calls, and reads results. The device polls Firestore every 10 s, claims pending work, enforces block lists + global SMS limits, performs the GSM action, and writes the result back.
 
 ## How the device drains the queue

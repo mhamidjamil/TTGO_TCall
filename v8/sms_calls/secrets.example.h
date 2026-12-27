@@ -7,6 +7,14 @@
 #define WIFI_SSID_BACKUP_DEFAULT "YOUR_BACKUP_WIFI_SSID"
 #define WIFI_PASS_BACKUP_DEFAULT "YOUR_BACKUP_WIFI_PASSWORD"
 
+// Oracle outgoing SMS broker. Fill these in the ignored secrets.h.
+#define ORACLE_SMS_BROKER_URI ""
+#define ORACLE_SMS_MODULE ""
+#define ORACLE_SMS_PASSWORD ""
+#define ORACLE_SMS_CA ""
+#define ORACLE_SMS_SIMULATION false
+#define ORACLE_SMS_KEEP_FIREBASE false
+
 // AP fallback defaults
 #define AP_SSID_DEFAULT "TTGO-TCALL"
 #define AP_PASS_DEFAULT "YOUR_AP_PASSWORD"

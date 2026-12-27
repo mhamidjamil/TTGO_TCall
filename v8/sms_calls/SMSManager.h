@@ -3,10 +3,13 @@
 
 #include <Arduino.h>
 
+enum class SmsSubmission : uint8_t { Sending = 1, Sent, Failed, Unknown, Expired };
+
 class SMSManager {
 public:
   bool begin();
   bool sendMessage(const String &number, const String &message);
+  SmsSubmission submitMessage(const String &number, const String &message, uint64_t deadlineMs = 0);
   String listMessages();
   String readMessage(int index);
   bool deleteMessage(int index);

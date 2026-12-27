@@ -170,7 +170,7 @@ public:
                            int signalStrength,
                            const String &networkOperator,
                            unsigned long epochSeconds);
-  bool recoverStuckJobs(unsigned long cutoffEpochSeconds);
+  bool recoverStuckJobs(unsigned long cutoffEpochSeconds, bool includeSms);
   // Reads sim_module/device once for both the block lists and the active flag,
   // so job processing no longer re-reads the same document per job.
   bool fetchBlockLists(BlockLists &out, bool &outActive);

@@ -1,17 +1,17 @@
 # v8
 
-v8 is the Firebase-backed evolution of the TTGO T-Call project.
+V8 is the active firmware for the TTGO T-Call. It receives Oracle SMS jobs over MQTT and keeps support for Firebase calls, settings, archives and legacy SMS producers.
 
 ## Goals
 - Keep temperature and humidity sensor support.
 - Keep display behavior and visibility.
 - Keep SMS and calling workflows.
 - Hang up incoming calls, notify through ntfy, and archive SIM events.
-- Process outgoing SMS and missed-call jobs from Firestore.
+- Receive outgoing SMS from Oracle and handle legacy SMS and missed calls from Firestore.
 - Enforce outgoing block lists and the global SMS rate limit before dialing or sending.
 - Push device heartbeat, signal, battery, operator, and queue health fields to Firestore.
 - Keep LittleFS-backed dynamic configuration as the local fallback source of truth.
-- Remove MQTT from v8.
+- Verify the Oracle broker over TLS and store send receipts before and after modem submission.
 - Add automatic AP fallback when STA WiFi fails.
 - Build clean, professional, and traceable logs.
 
@@ -19,7 +19,7 @@ v8 is the Firebase-backed evolution of the TTGO T-Call project.
 - Documentation comes first.
 - Pin usage must be documented before implementation.
 - Every runtime feature must have a config story in both defaults and persisted storage.
-- Firestore handles the GSM gateway queues, allowed numbers, logs, heartbeat, and SIM archives.
+- Firestore handles the legacy queues, allowed numbers, logs, heartbeat, and SIM archives.
 - Firebase Realtime Database remains only for legacy counters, telemetry snapshots, and runtime settings.
 - Secrets never belong in markdown, example files, or logs.
 
@@ -46,8 +46,8 @@ Job/received documents are keyed by phone number (the doc id *is* the number). T
 On startup the firmware creates `sim_module/device`, `sim_module/sms`, and `sim_module/calls` if missing and seeds each empty block-list array with `["JAZZ","000"]`.
 
 ## Two-Way GSM Gateway
-- Poll interval: one cloud cycle every 3 seconds or the configured value if higher.
-- The cycle claims at most one pending `sms_jobs` doc and one pending `call_jobs` doc.
+- Oracle sends jobs as capacity opens. Firebase calls continue at their configured polling interval.
+- Until legacy SMS producers migrate, an Oracle build with the legacy queue enabled checks that SMS queue at most every 30 seconds. Oracle-only builds stop checking the legacy SMS queue.
 - Status flow: `pending -> in_progress -> sent` (SMS) / `called` (call), or `blocked` / `failed`.
 - Jobs stuck in `in_progress` for more than 5 minutes are reset to `pending`.
 - Outgoing is allowed for any number **unless** it is in `device.blockedOutgoingSms` / `device.blockedOutgoingCallers` (then the job is `blocked`). The global SMS rate limit (RTDB runtime) still applies.
@@ -64,8 +64,9 @@ Entries may be numbers or alphanumeric sender ids (e.g. `JAZZ`, matched case-ins
 ## Incoming SMS normalization
 UCS2/UTF-16BE hex messages are decoded to text before being stored or notified. `sms_received` keeps both `original_message` (raw) and `normalized_message` (decoded, `was_decoded:true`); ntfy gets the normalized text. Example: `00310020…0042` → `1 Paise mai 8GB`.
 
-## Editable WiFi (no reflash to change networks)
-The **WiFi tab** lets you set up to two SSID/password pairs. They are saved to Firebase (the runtime settings node) like the other dashboard settings; the device reads them on sync and stores them in LittleFS. On boot the device tries, in order: saved pair 1 → saved pair 2 → the `secrets.h` networks → its own AP. Set the new network while the device is still online, then use the **Reboot Device** button to reconnect. Serial prints which network it connects through.
+## Editable Wi-Fi
+
+Text `HELP` from an authorized number for instructions. Send `WIFI ADD Network Name|Password` to save a network and try it on the next boot or reconnect. Use `WIFI REBOOT Network Name|Password` to save and restart now. The saved list survives a firmware upload. Read the [Wi-Fi guide](docs/13-WIFI-MANAGEMENT.md) for other setup options.
 
 ## Dashboard
 Upload `v8/sms_calls/data` to LittleFS with the sketch. The local web UI is served from:

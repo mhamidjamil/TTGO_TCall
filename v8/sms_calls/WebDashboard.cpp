@@ -1,4 +1,5 @@
 #include "WebDashboard.h"
+#include "FirmwareVersion.h"
 
 #include <ArduinoJson.h>
 #include <LittleFS.h>
@@ -40,7 +41,7 @@ bool WebDashboard::begin(const V8Config &incomingConfig, WiFiManager &incomingWi
     String payload = String("{\"mode\":\"") + wifiManager->modeName() +
                      String("\",\"ip\":\"") + wifiManager->localIp().toString() +
                      String("\",\"firebase\":") + (firebaseManager->isReady() ? "true" : "false") +
-                     String("}");
+                     String(",\"firmware\":\"" TTGO_FIRMWARE_VERSION "\"}");
     server->send(200, "application/json", payload);
   });
 
@@ -147,6 +148,11 @@ bool WebDashboard::begin(const V8Config &incomingConfig, WiFiManager &incomingWi
     ESP.restart();
   });
 
+  server->on("/help", []() {
+    server->sendHeader("Location", "/docs#wifi-help");
+    server->send(302);
+  });
+
   server->on("/docs", [this]() {
     String html = R"rawliteral(
 <html><head><meta charset="utf-8"><title>TTGO T-Call v8 Docs</title>
@@ -172,11 +178,18 @@ h1,h2{margin-top:24px}
 <li><b>Service account JSON is server-side only</b>. It is not used on the ESP32.</li>
 </ul>
 
+<h2 id="wifi-help">Set up Wi-Fi</h2>
+<p>From a phone configured as an authorized sender, text <code>HELP</code> for instructions.</p>
+<pre>WIFI ADD Network Name|Password
+WIFI REBOOT Network Name|Password</pre>
+<p>Use the first command to save a backup network. The second saves it and restarts the device. Names and passwords are case-sensitive. Leave the password blank after the pipe for an open network.</p>
+<p>The device tries its saved networks in order at boot and when it reconnects. You can also <a href="/wifi.html">add a network from this dashboard</a>.</p>
+
 <h2>Firebase setup</h2>
 <ol>
 <li>Enable Realtime Database.</li>
 <li>Enable Authentication.</li>
-<li>Enable Anonymous sign-in or set device email/password in <code>secrets.h</code>.</li>
+<li>Set the device email and password in <code>secrets.h</code>.</li>
 <li>Use the exact RTDB URL from the same Firebase project as the API key.</li>
 <li>Allow the device to read/write the <code>ttgo_tcall</code> subtree during development.</li>
 </ol>
@@ -235,7 +248,7 @@ h1,h2{margin-top:24px}
 <ul>
 <li>The device first restores counters from Firebase.</li>
 <li>The dashboard can request a runtime settings sync with the Sync Device Settings button.</li>
-<li>The main loop uses one polling cycle for SMS and call queues.</li>
+<li>A provisioned Oracle queue pushes outgoing SMS over an encrypted connection. Firebase continues to supply legacy calls and settings. Unprovisioned firmware uses the Firebase SMS queue.</li>
 <li>The DHT reading always goes to the OLED, this dashboard and ThingSpeak. Set <code>pushDhtToFirebase</code> to <code>true</code> to mirror it into the Realtime Database as well.</li>
 </ul>
 </body></html>

@@ -17,7 +17,7 @@
 ### Acceptance
 - All docs exist and agree on scope.
 - All docs reflect the Firebase-first direction.
-- All docs explicitly exclude MQTT.
+- Document the Oracle MQTT queue and the separate legacy Firebase path.
 - Runtime settings sync and auto-create rules are documented.
 
 ## Phase 2: Scaffold

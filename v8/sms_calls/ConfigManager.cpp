@@ -295,44 +295,44 @@ void ConfigManager::loadWifiNetworks() {
 }
 
 bool ConfigManager::saveWifiNetworks() {
-  DynamicJsonDocument doc(1024);
+  JsonDocument doc;
   JsonArray arr = doc.to<JsonArray>();
   for (int i = 0; i < wifiNetworkCount; i++) {
-    JsonObject entry = arr.createNestedObject();
+    JsonObject entry = arr.add<JsonObject>();
     entry["ssid"] = wifiNetworks[i].ssid;
     entry["pass"] = wifiNetworks[i].pass;
   }
-  String json;
-  serializeJson(doc, json);
-  File f = LittleFS.open(kWifiNetPath, "w");
-  if (!f) {
-    return false;
-  }
-  bool ok = f.print(json) > 0;
-  f.close();
-  return ok;
+  const char *tempPath = "/wifi_nets.tmp";
+  File file = LittleFS.open(tempPath, "w");
+  if (!file) return false;
+  const size_t size = measureJson(doc);
+  const size_t written = serializeJson(doc, file);
+  file.close();
+  if (size == written && LittleFS.rename(tempPath, kWifiNetPath)) return true;
+  LittleFS.remove(tempPath);
+  return false;
 }
 
 bool ConfigManager::addWifiNetwork(const String &ssid, const String &pass) {
-  if (ssid.length() == 0) {
+  if (ssid.isEmpty() || ssid.length() > 32 ||
+      (!pass.isEmpty() && (pass.length() < 8 || pass.length() > 63))) return false;
+  xSemaphoreTake(lock, portMAX_DELAY);
+  int index = 0;
+  while (index < wifiNetworkCount && ssid != wifiNetworks[index].ssid) ++index;
+  if (index == kMaxWifiNetworks) {
+    xSemaphoreGive(lock);
     return false;
   }
-  xSemaphoreTake(lock, portMAX_DELAY);
-  bool ok = false;
-  bool updated = false;
-  for (int i = 0; i < wifiNetworkCount; i++) {
-    if (String(wifiNetworks[i].ssid) == ssid) {
-      strlcpy(wifiNetworks[i].pass, pass.c_str(), sizeof(wifiNetworks[i].pass));
-      ok = saveWifiNetworks();
-      updated = true;
-      break;
-    }
-  }
-  if (!updated && wifiNetworkCount < kMaxWifiNetworks) {
-    strlcpy(wifiNetworks[wifiNetworkCount].ssid, ssid.c_str(), sizeof(wifiNetworks[wifiNetworkCount].ssid));
-    strlcpy(wifiNetworks[wifiNetworkCount].pass, pass.c_str(), sizeof(wifiNetworks[wifiNetworkCount].pass));
-    wifiNetworkCount++;
-    ok = saveWifiNetworks();
+  const bool adding = index == wifiNetworkCount;
+  WifiNetwork previous = {};
+  if (adding) ++wifiNetworkCount;
+  else previous = wifiNetworks[index];
+  strlcpy(wifiNetworks[index].ssid, ssid.c_str(), sizeof(wifiNetworks[index].ssid));
+  strlcpy(wifiNetworks[index].pass, pass.c_str(), sizeof(wifiNetworks[index].pass));
+  bool ok = saveWifiNetworks();
+  if (!ok) {
+    if (adding) --wifiNetworkCount;
+    else wifiNetworks[index] = previous;
   }
   xSemaphoreGive(lock);
   return ok;
@@ -342,14 +342,17 @@ bool ConfigManager::removeWifiNetwork(const String &ssid) {
   xSemaphoreTake(lock, portMAX_DELAY);
   bool ok = false;
   for (int i = 0; i < wifiNetworkCount; i++) {
-    if (String(wifiNetworks[i].ssid) == ssid) {
-      for (int j = i; j < wifiNetworkCount - 1; j++) {
-        wifiNetworks[j] = wifiNetworks[j + 1];
-      }
-      wifiNetworkCount--;
-      ok = saveWifiNetworks();
-      break;
+    if (ssid != wifiNetworks[i].ssid) continue;
+    const WifiNetwork previous = wifiNetworks[i];
+    for (int j = i; j < wifiNetworkCount - 1; j++) wifiNetworks[j] = wifiNetworks[j + 1];
+    --wifiNetworkCount;
+    ok = saveWifiNetworks();
+    if (!ok) {
+      for (int j = wifiNetworkCount; j > i; --j) wifiNetworks[j] = wifiNetworks[j - 1];
+      wifiNetworks[i] = previous;
+      ++wifiNetworkCount;
     }
+    break;
   }
   xSemaphoreGive(lock);
   return ok;
@@ -357,12 +360,10 @@ bool ConfigManager::removeWifiNetwork(const String &ssid) {
 
 bool ConfigManager::clearWifiNetworks() {
   xSemaphoreTake(lock, portMAX_DELAY);
-  wifiNetworkCount = 0;
-  if (LittleFS.exists(kWifiNetPath)) {
-    LittleFS.remove(kWifiNetPath);
-  }
+  bool ok = !LittleFS.exists(kWifiNetPath) || LittleFS.remove(kWifiNetPath);
+  if (ok) wifiNetworkCount = 0;
   xSemaphoreGive(lock);
-  return true;
+  return ok;
 }
 
 int ConfigManager::getWifiNetworkCount() const {

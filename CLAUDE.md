@@ -57,7 +57,7 @@ Firmware for the **TTGO T-Call ESP32** (SIM800 GSM modem + DHT sensor + SSD1306 
 
 - **archive/v5 is the behavioral source of truth** for legacy number handling and SMS/call identity rules. When changing SMS destinations, allowlists, or message processing, treat v5 as the compatibility baseline.
 - **archive/v7 is the modular reference** for structure, config handling, and dashboard/API organization.
-- **v8 must NOT include MQTT.** It was intentionally removed.
+- **V8 uses MQTT for the Oracle outgoing SMS queue.** Keep the broker credentials and certificate in the ignored local secrets header. The legacy Firebase queue is used when Oracle has not been provisioned, or when explicitly enabled for separate legacy producers.
 - **AP fallback must be intentional and documented**, not accidental.
 - **LittleFS must remain the local persistence fallback** when cloud access is unavailable.
 - For v8, **Firebase device access is Realtime Database first** unless the user explicitly switches database type.

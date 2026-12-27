@@ -91,9 +91,7 @@ void WiFiManager::startAccessPoint(const V8Config &config) {
 }
 
 bool WiFiManager::tryReconnect(const ConfigManager &configManager) {
-  if (stationConnected) {
-    return true;
-  }
+  if (isStationConnected()) return true;
   const V8Config &config = configManager.get();
   Serial.println("[WIFI] reconnect attempt (STA only)");
   if (accessPointActive) {
@@ -114,7 +112,7 @@ bool WiFiManager::tryReconnect(const ConfigManager &configManager) {
 }
 
 bool WiFiManager::isStationConnected() const {
-  return stationConnected;
+  return stationConnected && WiFi.status() == WL_CONNECTED;
 }
 
 bool WiFiManager::isAccessPointActive() const {
@@ -122,7 +120,7 @@ bool WiFiManager::isAccessPointActive() const {
 }
 
 String WiFiManager::modeName() const {
-  if (stationConnected) {
+  if (isStationConnected()) {
     return "STA";
   }
   if (accessPointActive) {
@@ -132,7 +130,7 @@ String WiFiManager::modeName() const {
 }
 
 IPAddress WiFiManager::localIp() const {
-  if (stationConnected) {
+  if (isStationConnected()) {
     return WiFi.localIP();
   }
   if (accessPointActive) {
@@ -152,7 +150,7 @@ void WiFiManager::setConnectedSsid(const String &ssid) {
 }
 
 String WiFiManager::getConnectedSsid() const {
-  if (!stationConnected) {
+  if (!isStationConnected()) {
     return String();
   }
   if (ssidLock != nullptr) {

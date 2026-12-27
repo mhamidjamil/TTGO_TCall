@@ -8,11 +8,17 @@
 5. Runtime changes from dashboard or cloud sync.
 6. Persist the last known good configuration.
 
-## WiFi Credentials (v8.3.1)
-- Managed from the dashboard WiFi tab like any other runtime setting: the four fields `wifiSsid1`/`wifiPass1`/`wifiSsid2`/`wifiPass2` are written to RTDB `/ttgo_tcall/settings/runtime`. There is no device-side WiFi API.
-- On sync the device reads them and, when they differ from what is stored, persists them to LittleFS (`userWifiSsid1/2`, `userWifiPass1/2`). Empty cloud values are ignored so they never wipe locally stored networks.
-- Boot connect order: saved dynamic networks from `/wifi_nets.json`, then saved legacy pairs 1 and 2, then the `secrets.h` networks (`wifiSsid`/`wifiSsidBackup`), then AP fallback. The `secrets.h` networks are a pristine final fallback and are never overwritten.
-- Set the new network while the device is still online, then reboot (dashboard Reboot Device button or power-cycle) to connect. Serial prints which network it connected through.
+## Oracle SMS provisioning
+
+- Set the broker URI, module name, password and trusted certificate in the ignored `secrets.h`. These settings are never loaded from Firebase or copied to the device dashboard.
+- A provisioned firmware image subscribes to Oracle for new outgoing SMS. A disconnected broker leaves jobs waiting on Oracle. An unprovisioned build uses the Firebase SMS queue. Enable the legacy queue alongside Oracle only when each producer writes to a single queue.
+- Firebase still provides the legacy calls queue, incoming archives, device controls and settings. Oracle owns its queue and segment allowances.
+
+## WiFi credentials
+
+- The [WiFi guide](13-WIFI-MANAGEMENT.md) covers dashboard, SMS and serial setup. Saved networks are tried in order, then legacy Firebase pairs, then the compile-time primary and backup networks.
+- A new network joins the saved list without replacing existing entries. Saving the same name updates its password. Changes are available at the next boot or reconnection.
+- Credentials sent by SMS are kept out of incoming archives and notification bodies. The local dashboard and serial help also show the command format.
 
 ## ThingSpeak Credentials
 - ThingSpeak upload credentials are treated as device configuration, not runtime cloud state.

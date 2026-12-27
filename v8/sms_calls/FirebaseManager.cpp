@@ -1552,7 +1552,7 @@ bool FirebaseManager::pushDeviceHeartbeat(int batteryPercent,
   return true;
 }
 
-bool FirebaseManager::recoverStuckJobs(unsigned long cutoffEpochSeconds) {
+bool FirebaseManager::recoverStuckJobs(unsigned long cutoffEpochSeconds, bool includeSms) {
   if (!ensureAuthenticated()) {
     return false;
   }
@@ -1572,7 +1572,7 @@ bool FirebaseManager::recoverStuckJobs(unsigned long cutoffEpochSeconds) {
 
   const int kMaxStuck = 10;
   FirestoreJob stuck[kMaxStuck];
-  for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); ++i) {
+  for (size_t i = includeSms ? 0 : 1; i < sizeof(targets) / sizeof(targets[0]); ++i) {
     int count = 0;
     if (!queryJobsByStatus(targets[i].parentPath, targets[i].collectionId, "in_progress",
                            kMaxStuck, stuck, kMaxStuck, count)) {

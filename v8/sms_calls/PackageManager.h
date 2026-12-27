@@ -43,6 +43,7 @@ public:
   // A recorded expiry is the only thing that makes the package "known" - there is
   // no separate flag to keep in step with it.
   bool isKnown() const { return state.expiryEpoch != 0; }
+  unsigned long expiryEpoch() const { return state.expiryEpoch; }
   int daysRemaining(unsigned long nowEpoch) const;
   // Inspect an incoming SMS; if it is a subscription confirmation, update state,
   // persist to Firebase, and ntfy the operator. Returns true if handled.

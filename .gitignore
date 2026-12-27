@@ -10,3 +10,5 @@ server/.env
 server/messages.csv
 server/ip-config.txt
 v8/sms_calls/build/
+
+.private/
