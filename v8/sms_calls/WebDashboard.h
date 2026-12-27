@@ -2,6 +2,7 @@
 #define V8_WEB_DASHBOARD_H
 
 #include <Arduino.h>
+#include <atomic>
 #include "ConfigManager.h"
 
 class WiFiManager;
@@ -15,9 +16,15 @@ class WebDashboard {
 public:
   bool begin(const V8Config &config, WiFiManager &wifiManager, FirebaseManager &firebaseManager, NtfyManager &ntfyManager, ConfigManager &configManager);
   bool consumeRuntimeSyncRequest();
+  std::atomic<bool> firebaseSms{false};
+  std::atomic<int> protocolRequest{0};
+  uint32_t issueProtocolPin();
+  std::atomic<int> protocolResult{0};
   String docsUrl() const;
 
 private:
+  std::atomic<uint32_t> pin{0};
+  std::atomic<uint32_t> pinIssued{0};
   static void serverTask(void *param);
 
   const V8Config *config = nullptr;

@@ -12,6 +12,13 @@ namespace {
 WebServer *server = nullptr;
 }
 
+uint32_t WebDashboard::issueProtocolPin() {
+  uint32_t code = 100000 + esp_random() % 900000;
+  pinIssued.store(millis());
+  pin.store(code);
+  return code;
+}
+
 bool WebDashboard::begin(const V8Config &incomingConfig, WiFiManager &incomingWiFiManager, FirebaseManager &incomingFirebaseManager, NtfyManager &incomingNtfyManager, ConfigManager &incomingConfigManager) {
   config = &incomingConfig;
   wifiManager = &incomingWiFiManager;
@@ -148,6 +155,24 @@ bool WebDashboard::begin(const V8Config &incomingConfig, WiFiManager &incomingWi
     ESP.restart();
   });
 
+  server->on("/api/sms-protocol", HTTP_POST, [this]() {
+    String choice = server->arg("provider");
+    String code = server->arg("pin");
+    if ((choice != "oracle" && choice != "firebase") || code.length() != 6 ||
+        millis() - pinIssued.load() > 300000UL || code != String(pin.exchange(0))) {
+      server->send(403, "text/plain", "Text PROTOCOL for a fresh code.");
+      return;
+    }
+    protocolResult.store(1);
+    protocolRequest.store(choice == "firebase" ? 2 : 1);
+    server->send(202, "text/plain", "Saving");
+  });
+  server->on("/api/sms-protocol", HTTP_GET, [this]() {
+    server->sendHeader("Cache-Control", "no-store");
+    server->send(200, "application/json", String("{\"provider\":\"") +
+      (firebaseSms.load() ? "firebase" : "oracle") + "\",\"result\":" + String(protocolResult.load()) + "}");
+  });
+
   server->on("/help", []() {
     server->sendHeader("Location", "/docs#wifi-help");
     server->send(302);
@@ -155,7 +180,7 @@ bool WebDashboard::begin(const V8Config &incomingConfig, WiFiManager &incomingWi
 
   server->on("/docs", [this]() {
     String html = R"rawliteral(
-<html><head><meta charset="utf-8"><title>TTGO T-Call v8 Docs</title>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TTGO T-Call v8 Docs</title>
 <style>
 body{font-family:Arial,sans-serif;line-height:1.5;max-width:900px;margin:20px auto;padding:0 16px;color:#111}
 code,pre{background:#f4f4f4;padding:2px 4px;border-radius:4px}
@@ -180,11 +205,48 @@ h1,h2{margin-top:24px}
 
 <h2 id="wifi-help">Set up Wi-Fi</h2>
 <p>From a phone configured as an authorized sender, text <code>HELP</code> for instructions.</p>
-<pre>WIFI ADD Network Name|Password
-WIFI REBOOT Network Name|Password</pre>
-<p>Use the first command to save a backup network. The second saves it and restarts the device. Names and passwords are case-sensitive. Leave the password blank after the pipe for an open network.</p>
+<pre>WIFI ADD: "My Home WiFi" "my secret password"
+WIFI REBOOT: "My Home WiFi" "my secret password"</pre>
+<p>Use the first command to save a backup network. The second saves it and restarts the device. Spaces inside quotes are preserved. If either value contains quotes, use <code>WIFI ADD: My "Home" WiFi|my secret password</code>. Names and passwords are case-sensitive. Leave the password blank after the pipe for an open network.</p>
 <p>The device tries its saved networks in order at boot and when it reconnects. You can also <a href="/wifi.html">add a network from this dashboard</a>.</p>
 
+<h2 id="protocol">Outgoing SMS</h2>
+<div class="box">
+<p>Active route: <strong id="active"></strong>. Only one route runs at a time. Calls and incoming records stay on Firebase.</p>
+<form id="route">
+<label>Communication protocol <select name="provider"><option value="oracle">Oracle</option><option value="firebase">TextGate Firebase</option></select></label>
+<p>Text <code>PROTOCOL</code> from an authorized number for a single-use code valid for five minutes.</p>
+<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" placeholder="Six-digit code" required>
+<button>Save route</button><p role="status" id="result"></p>
+</form></div>
+<script>
+const form=document.getElementById('route'), result=document.getElementById('result');
+async function refreshRoute(){
+ const r=await fetch('/api/sms-protocol',{signal:AbortSignal.timeout(5000)});
+ const state=await r.json();
+ document.getElementById('active').textContent=state.provider==='oracle'?'Oracle on, Firebase off':'Firebase on, Oracle off';
+ form.elements.provider.value=state.provider;
+ return state.result;
+}
+refreshRoute().catch(()=>result.textContent='Cannot read route. Reload to retry.');
+form.onsubmit=async e=>{
+ e.preventDefault();
+ form.querySelector('button').disabled=true;
+ result.textContent='Saving...';
+ try {
+  const r=await fetch('/api/sms-protocol',{method:'POST',body:new URLSearchParams(new FormData(form)),signal:AbortSignal.timeout(5000)});
+  if(!r.ok)throw Error(await r.text());
+  for(let i=0;i<30;i++){
+   await new Promise(resolve=>setTimeout(resolve,1000));
+   const status=await refreshRoute();
+   if(status===2){ result.textContent='Route saved.'; return; }
+   if(status===-1)throw Error('Could not save to TextGate. Check connectivity and retry.');
+  }
+  throw Error('Save unconfirmed. Reload to check the route.');
+ }catch(error){result.textContent=error.message;}
+ finally{form.elements.pin.value='';form.querySelector('button').disabled=false;}
+};
+</script>
 <h2>Firebase setup</h2>
 <ol>
 <li>Enable Realtime Database.</li>

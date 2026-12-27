@@ -56,6 +56,7 @@ struct FirebaseRuntimeSettings {
   bool showFirebasePushLogs = true;
   bool showThingSpeakPushLogs = true;
   bool jobLogs = true;
+  bool firebaseSms = false;
   int dailySmsLimit = 200;
   int weeklySmsLimit = 950;
   int monthlySmsLimit = 4900;
@@ -175,6 +176,7 @@ public:
   // so job processing no longer re-reads the same document per job.
   bool fetchBlockLists(BlockLists &out, bool &outActive);
   // Write connectedSsid to /ttgo_tcall/settings/runtime in RTDB.
+  bool saveSmsProtocol(bool firebase);
   bool pushConnectedSsid(const String &ssid);
   // Package/subscription state at RTDB /ttgo_tcall/package. fetch heals defaults
   // (createdNode=true) when the node is missing; push persists the given state.

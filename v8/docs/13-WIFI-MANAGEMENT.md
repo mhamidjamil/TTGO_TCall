@@ -41,12 +41,12 @@ Open `http://<device-ip>:<port>/wifi.html` in a browser while connected to the d
 From an authorized number, text `HELP` for the WiFi command formats. The device replies by SMS, so this works while WiFi is down. Normal cellular coverage and SMS balance still apply.
 
 ```text
-WIFI ADD New Home|MyCaseSensitivePassword
+WIFI ADD: "My Home WiFi" "my secret password"
 ```
 
-Names and passwords are case-sensitive. The first pipe separates the name from the password. For an open network, send `WIFI ADD New Home|`. The device replies to confirm the save. It tries the saved list at the next boot or reconnect.
+Names and passwords are case-sensitive. If either value contains double quotes, send <code>WIFI ADD: My "Home" WiFi|my secret password</code>. The first pipe separates the name from the password. For an open network, send `WIFI ADD New Home|`. The device replies to confirm the save. It tries the saved list at the next boot or reconnect.
 
-Use `WIFI REBOOT New Home|MyCaseSensitivePassword` to save and restart in one step. The system tries the earlier saved networks first when they are reachable. The existing `[newwifi: 'SSID', password: 'pass']` format still works. WiFi command contents stay out of the incoming archive and notifications.
+Use `WIFI REBOOT: "My Home WiFi" "my secret password"` to save and restart in one step. The system tries the earlier saved networks first when they are reachable. The existing `[newwifi: 'SSID', password: 'pass']` format still works. WiFi command contents stay out of the incoming archive and notifications.
 
 ## Method 3 - Serial commands
 
@@ -103,3 +103,9 @@ Networks are stored in `/wifi_nets.json` on LittleFS as a JSON array:
 ## Legacy WiFi Slots
 
 The old two-slot system (`userWifiSsid1`, `userWifiSsid2`) still works as a fallback — entries in `/v8_config.json` are tried after the dynamic list. No migration is needed; new networks added via the dynamic list automatically take priority.
+
+## Switch the outgoing SMS route
+
+Open `/help` on the device and find **Outgoing SMS**. Text `PROTOCOL` from an authorized phone, or type `protocol pin` over USB. Select Oracle or TextGate Firebase and enter the single-use code within five minutes. Save and confirm the active route. Use this page only on a trusted local network.
+
+Oracle is the default on a provisioned board. The device writes the selection to `ttgo_tcall/settings/runtime/smsProtocol` and remembers it across restarts. A failed settings write leaves the active route unchanged. Switching does not move queued messages between providers. Finish any outstanding work before switching. Calls, incoming records and device settings continue to use Firebase.

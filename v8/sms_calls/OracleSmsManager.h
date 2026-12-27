@@ -21,7 +21,9 @@ class OracleSmsManager {
 public:
   void begin(const char *uri, const char *module, const char *password, const char *certificate, bool simulation);
   void loop(bool wifiConnected, bool modemReady, unsigned long packageExpiry,
-            SmsSubmission (*send)(const OracleSmsJob &));
+            SmsSubmission (*send)(const OracleSmsJob &),
+            void (*report)(const OracleSmsJob &, SmsSubmission));
+  void disconnect();
   bool configured() const { return uri_ != nullptr; }
   bool online() const { return subscribed_.load(); }
 

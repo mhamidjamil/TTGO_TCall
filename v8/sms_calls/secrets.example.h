@@ -13,7 +13,6 @@
 #define ORACLE_SMS_PASSWORD ""
 #define ORACLE_SMS_CA ""
 #define ORACLE_SMS_SIMULATION false
-#define ORACLE_SMS_KEEP_FIREBASE false
 
 // AP fallback defaults
 #define AP_SSID_DEFAULT "TTGO-TCALL"

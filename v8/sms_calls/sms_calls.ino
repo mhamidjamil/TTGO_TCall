@@ -21,9 +21,7 @@
 #ifndef ORACLE_SMS_SIMULATION
 #define ORACLE_SMS_SIMULATION false
 #endif
-#ifndef ORACLE_SMS_KEEP_FIREBASE
-#define ORACLE_SMS_KEEP_FIREBASE false
-#endif
+#include <Preferences.h>
 #include "ConfigManager.h"
 #include "WiFiManager.h"
 #include "FirebaseManager.h"
@@ -56,13 +54,12 @@ static bool oracleModemReady = false;
 static unsigned long lastModemRetry = 0;
 
 static bool legacySmsEnabled() {
-  return !oracleSms.configured() || ORACLE_SMS_KEEP_FIREBASE;
+  return !oracleSms.configured() || webDashboard.firebaseSms.load();
 }
 
 static unsigned long lastUiRefresh = 0;
 static unsigned long lastCloudPoll = 0;
 static unsigned long lastLegacySmsPoll = 0;
-static constexpr unsigned long migrationPollMinimum = 30000UL;
 static unsigned long lastTelemetryPush = 0;
 static unsigned long lastThingSpeakPush = 0;
 static unsigned long lastRuntimeSettingsSync = 0;
@@ -556,9 +553,24 @@ static bool parseWifiConfigSms(const String &text, String &outSsid, String &outP
   String lower = text;
   lower.toLowerCase();
 
-  if (lower.startsWith("wifi add ") || lower.startsWith("wifi reboot ")) {
-    outReboot = lower.startsWith("wifi reboot ");
+  if (lower.startsWith("wifi add ") || lower.startsWith("wifi add:") ||
+      lower.startsWith("wifi reboot ") || lower.startsWith("wifi reboot:")) {
+    outReboot = lower.startsWith("wifi reboot");
     int start = outReboot ? 12 : 9;
+    while (text[start] == ' ') ++start;
+    if (text[start] == '"') {
+      int endName = text.indexOf('"', start + 1);
+      int password = endName + 1;
+      while (text[password] == ' ') ++password;
+      if (endName > start + 1 && password > endName + 1 && text[password] == '"') {
+        int endPassword = text.indexOf('"', password + 1);
+        if (endPassword > password && endPassword == (int)text.length() - 1) {
+          outSsid = text.substring(start + 1, endName);
+          outPass = text.substring(password + 1, endPassword);
+          return true;
+        }
+      }
+    }
     int separator = text.indexOf('|', start);
     if (separator <= start) return false;
     outSsid = text.substring(start, separator);
@@ -615,13 +627,17 @@ static bool processIncomingSms(const String &rawNumber, const String &rawMessage
   String commandType = norm.text;
   commandType.trim();
   commandType.toLowerCase();
-  if (commandType == "help" || commandType.startsWith("wifi ") || commandType.startsWith("[newwifi")) {
+  if (commandType == "protocol" || commandType == "help" || commandType.startsWith("wifi ") || commandType.startsWith("[newwifi")) {
     bool saved = false;
     bool reboot = false;
     bool authorized = isAdminOrAuthentic(number);
-    const char *usage = "Wi-Fi: WIFI ADD Network Name|Password. Use WIFI REBOOT Name|Password to save and restart. Leave empty after | for an open network.";
+    const char *usage = "WIFI ADD: \"My Home WiFi\" \"my secret password\"\nQuotes inside? WIFI ADD: My \"Home\" WiFi|my password\nREBOOT replaces ADD to restart. Text PROTOCOL for route code.";
     const char *reply = usage;
-    if (authorized && commandType != "help") {
+    String pinReply;
+    if (authorized && commandType == "protocol") {
+      pinReply = String("SMS route code: ") + webDashboard.issueProtocolPin() + ". Valid for 5 minutes. Enter at " + webDashboard.docsUrl();
+      reply = pinReply.c_str();
+    } else if (authorized && commandType != "help") {
       String ssid, pass;
       String command = norm.text;
       while (command.startsWith(" ")) command.remove(0, 1);
@@ -1245,9 +1261,10 @@ static void printCommandHelp() {
   Serial.println(" - delete sms <index> : delete one SMS by SIM index");
   Serial.println(" - delete all sms : delete every SMS from SIM memory");
   Serial.println(" - wifi list : list saved WiFi networks");
-  Serial.println(" - wifi add Network Name|Password : save a network for the next boot or reconnect");
+  Serial.println(" - wifi add: \"My Home WiFi\" \"my secret password\" : save a network for the next boot or reconnect");
   Serial.println(" - SMS HELP : Wi-Fi instructions for authorized numbers");
-  Serial.println(" - SMS WIFI REBOOT Network Name|Password : save and restart");
+  Serial.println(" - SMS WIFI REBOOT: Network Name|Password : save and restart");
+  Serial.println(" - protocol pin : get a single-use code for the SMS route on /help");
   Serial.println(" - wifi delete <ssid> : remove a saved WiFi network");
   Serial.println(" - wifi clear : remove all saved WiFi networks");
   Serial.println(" - package status : show SIM package validity/expiry");
@@ -1306,6 +1323,15 @@ static void refreshBlockLists() {
   lastBlockListSync = millis();
 }
 
+static Preferences smsPreferences;
+
+static void selectSmsProtocol(bool firebase) {
+  if (webDashboard.firebaseSms.exchange(firebase) == firebase) return;
+  if (firebase) oracleSms.disconnect();
+  if (!smsPreferences.putBool("firebase", firebase)) Logger::warn("SMS", "Route cache failed");
+  Logger::info("SMS", firebase ? "TextGate SMS selected" : "Oracle SMS selected");
+}
+
 static bool syncRuntimeSettingsFromCloud(const char *source) {
   if (!firebaseManager.isReady()) {
     Logger::warn("FIREBASE", "Runtime settings sync skipped: firebase not ready");
@@ -1322,6 +1348,7 @@ static bool syncRuntimeSettingsFromCloud(const char *source) {
     return false;
   }
 
+  selectSmsProtocol(settings.firebaseSms || !strlen(ORACLE_SMS_BROKER_URI));
   unsigned long oldIntervalSeconds = telemetryIntervalMs / 1000UL;
   bool oldPushDhtToFirebase = pushDhtToFirebase;
   bool oldShowFirebasePushLogs = showFirebasePushLogs;
@@ -1481,6 +1508,10 @@ static void handleSerialCommand(String command) {
     printDhtStatus("serial");
     return;
   }
+  if (command == "protocol pin") {
+    Serial.printf("[PROTOCOL] %u\n", webDashboard.issueProtocolPin());
+    return;
+  }
   if (command == "status") {
     Serial.print("[STATUS] wifi=");
     Serial.print(wifiManager.modeName());
@@ -1594,19 +1625,19 @@ static void handleSerialCommand(String command) {
       }
       return;
     }
-    if (sub.startsWith("add ")) {
+    if (sub.startsWith("add ") || sub.startsWith("add:")) {
       String ssid, pass;
       bool reboot = false;
-      if (original.indexOf('|') >= 0) {
+      if (sub.startsWith("add:") || original.indexOf('|') >= 0 || original[9] == '"') {
         if (!parseWifiConfigSms(original, ssid, pass, reboot)) {
-          Serial.println("[WIFI] usage: wifi add Network Name|Password");
+          Serial.println("[WIFI] usage: wifi add: \"My Home WiFi\" \"my secret password\"");
           return;
         }
       } else {
         String rest = original.substring(9);
         int space = rest.indexOf(' ');
         if (space <= 0) {
-          Serial.println("[WIFI] usage: wifi add Network Name|Password");
+          Serial.println("[WIFI] usage: wifi add: \"My Home WiFi\" \"my secret password\"");
           return;
         }
         ssid = rest.substring(0, space);
@@ -1656,6 +1687,8 @@ void setup() {
   Logger::info("BOOT", "Starting v8 runtime");
   startupBootTime = String(millis()) + String("ms");
 
+  smsPreferences.begin("sms-route", false);
+  webDashboard.firebaseSms.store(!strlen(ORACLE_SMS_BROKER_URI) || smsPreferences.getBool("firebase", false));
   configManager.begin();
   runtimeConfig = configManager.get();
   // Poll the job queue no faster than every 10 s (was 3 s). Batches of 5 SMS are
@@ -1783,17 +1816,25 @@ static SmsSubmission sendOracleSms(const OracleSmsJob &job) {
   if ((gatewayStatusKnown && !gatewayActive) ||
       isBlockedNumber(job.to, blockLists.outgoingSms, blockLists.outgoingSmsCount) ||
       (!job.otp && !packageManager.isSmsAllowed(currentEpochSeconds()))) {
-    Logger::warn("ORACLE", "Local device policy declined the job");
+    pushLog("sms blocked", String(job.id) + " device or package policy");
     return SmsSubmission::Failed;
   }
   String reason;
   if (rateLimitManager.isRestored() && !rateLimitManager.canSend(reason)) {
-    Logger::warn("ORACLE", "Local SIM allowance declined the job");
+    pushLog("sms blocked", String(job.id) + " SIM allowance");
     return SmsSubmission::Failed;
   }
+  pushLog("sms processing", String("Oracle job ") + job.id);
   SmsSubmission result = smsManager.submitMessage(job.to, job.message, min(job.expiresAt, job.leaseUntil));
   if (result == SmsSubmission::Sent && rateLimitManager.isRestored()) rateLimitManager.recordSend(wallClockEpochSeconds());
   return result;
+}
+
+static void reportOracleSms(const OracleSmsJob &job, SmsSubmission result) {
+  const char *title = result == SmsSubmission::Sent ? "sms sent" :
+                      result == SmsSubmission::Failed ? "sms failed" :
+                      result == SmsSubmission::Expired ? "sms expired" : "sms unconfirmed";
+  pushLog(title, String("Oracle job ") + job.id);
 }
 
 void loop() {
@@ -1815,14 +1856,24 @@ void loop() {
     oracleModemReady = smsManager.begin();
     if (!oracleModemReady) Logger::warn("ORACLE", "Modem initialization retry failed");
   }
-  if (!awaitingSmsBody) {
-    oracleSms.loop(wifiManager.isStationConnected(), oracleModemReady, packageManager.expiryEpoch(), sendOracleSms);
+  if (!awaitingSmsBody && !legacySmsEnabled() && !smsBatchCount) {
+    oracleSms.loop(wifiManager.isStationConnected(), oracleModemReady, packageManager.expiryEpoch(), sendOracleSms, reportOracleSms);
   }
 
   // Ensure Firebase + ThingSpeak are up whenever WiFi is connected (handles the
   // "router up but internet not ready at boot" cold start). Rate-limited inside.
   ensureCloudServices();
 
+  const int route = webDashboard.protocolRequest.exchange(0);
+  if (route) {
+    if ((route == 2 || oracleSms.configured()) && firebaseManager.saveSmsProtocol(route == 2)) {
+      selectSmsProtocol(route == 2);
+      webDashboard.protocolResult.store(2);
+    } else {
+      Logger::warn("SMS", "Route change failed");
+      webDashboard.protocolResult.store(-1);
+    }
+  }
   firebaseManager.pollCommands();
 
   if (firebaseManager.isReady() && millis() - lastRuntimeSettingsSync >= runtimeSettingsSyncIntervalMs) {
@@ -1865,8 +1916,7 @@ void loop() {
   if (firebaseManager.isReady() && millis() >= pendingPollStartMs) {
     const unsigned long now = millis();
     const unsigned long pollInterval = (unsigned long)runtimeConfig.pollingIntervalSeconds * 1000UL;
-    const unsigned long legacyInterval = oracleSms.configured() ? max(pollInterval, migrationPollMinimum) : pollInterval;
-    const bool pollSms = legacySmsEnabled() && now - lastLegacySmsPoll >= legacyInterval;
+    const bool pollSms = legacySmsEnabled() && now - lastLegacySmsPoll >= pollInterval;
     if (pollSms) {
       lastLegacySmsPoll = now;
       processOtpJob();
@@ -1880,7 +1930,7 @@ void loop() {
   // Drive the active SMS batch every loop (non-blocking, anti-ban paced). While a
   // batch is in flight (smsBatchCount > 0) the fetch above is skipped, so the next
   // 5 are not pulled until the current batch is fully drained.
-  if (legacySmsEnabled() && firebaseManager.isReady()) {
+  if (smsBatchCount && firebaseManager.isReady()) {
     driveSmsBatch();
   }
 

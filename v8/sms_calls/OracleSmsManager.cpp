@@ -241,8 +241,20 @@ void OracleSmsManager::acknowledge(const OracleSmsJob &job, SmsSubmission result
   Serial.printf("[ORACLE] job=%s attempt=%u status=%s\n", job.id, job.attempt, state);
 }
 
+void OracleSmsManager::disconnect() {
+  if (client_) {
+    esp_mqtt_client_publish(client_, statusTopic_, "{\"online\":false}", 0, 1, 1);
+    esp_mqtt_client_destroy(client_);
+    client_ = nullptr;
+    subscribed_.store(false);
+    lastHeartbeat_ = 0;
+  }
+  if (queue_) xQueueReset(queue_);
+}
+
 void OracleSmsManager::loop(bool wifiConnected, bool modemReady, unsigned long packageExpiry,
-                            SmsSubmission (*send)(const OracleSmsJob &)) {
+                            SmsSubmission (*send)(const OracleSmsJob &),
+                            void (*report)(const OracleSmsJob &, SmsSubmission)) {
   if (!queue_) return;
   uint64_t now = clockMs();
   if (!client_ && wifiConnected && now >= kValidClock && (int32_t)(millis() - nextStart_) >= 0) {
@@ -328,4 +340,5 @@ void OracleSmsManager::loop(bool wifiConnected, bool modemReady, unsigned long p
   else receipt.result = simulation_ ? SmsSubmission::Sent : send(job_);
   if (!appendReceipt(day, simulation_, receipt)) receipt.result = SmsSubmission::Unknown;
   acknowledge(job_, receipt.result);
+  if (!simulation_) report(job_, receipt.result);
 }

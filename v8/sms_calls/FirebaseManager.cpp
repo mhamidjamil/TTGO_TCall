@@ -774,6 +774,15 @@ bool FirebaseManager::pushStartupStatus(const String &bootTime, const String &wi
   return true;
 }
 
+bool FirebaseManager::saveSmsProtocol(bool firebase) {
+  if (!ready || !ensureAuthenticated()) return false;
+  const String payload = firebase ? "{\"smsProtocol\":\"firebase\"}" : "{\"smsProtocol\":\"oracle\"}";
+  String response;
+  int status = 0;
+  return httpPatchJson(buildPathUrl(rootPathFromConfig() + "/settings/runtime"), payload, response, status) &&
+         status >= 200 && status < 300;
+}
+
 bool FirebaseManager::pushConnectedSsid(const String &ssid) {
   if (!ready) {
     return false;
@@ -994,6 +1003,7 @@ bool FirebaseManager::fetchRuntimeSettings(FirebaseRuntimeSettings &outSettings,
     }
 
     JsonObject root = readDoc.as<JsonObject>();
+    outSettings.firebaseSms = root["smsProtocol"] == "firebase";
     uint32_t intervalParsed = 0;
     if (parseIntervalVariant(root["intervalOfDhtSeconds"], intervalParsed)) {
       outSettings.intervalOfDhtSeconds = intervalParsed;
