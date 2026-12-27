@@ -4,7 +4,7 @@
 
 New applications submit outgoing SMS to the Oracle HTTPS API. Oracle owns scheduling, limits and retry decisions. The module subscribes to its own job topic over verified TLS, records a send attempt before contacting the modem and reports the outcome to Oracle. See the [device protocol](https://github.com/mhamidjamil/sms-gateway/blob/main/docs/device-protocol.md).
 
-Provisioned Oracle-only builds skip Firebase pending SMS queries, the legacy send batch and its recovery query. Firebase calls, incoming records and settings still run. An unprovisioned build keeps the legacy queue active. During a gradual migration, the operator can enable the separate legacy SMS queue in the local build settings. During that overlap, the legacy SMS queue is checked at most every 30 seconds, with the current call interval preserved. Each producer must select a single queue for each send.
+With Oracle selected, the board skips Firebase outgoing SMS queries. Calls, incoming records and settings still use Firebase. With no valid broker configuration, V8 uses the legacy queue. Select one outgoing route at a time using [the setup guide](16-SETUP.md). A broker outage does not move outstanding jobs into Firebase.
 
 Oracle receives a confirmed modem acknowledgment or a definite rejection. A timeout after handing the message to the modem is unconfirmed. Replaying that attempt or rebooting cannot trigger another modem submission. The physical module can acknowledge simulation jobs without touching the modem.
 

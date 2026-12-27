@@ -1,5 +1,7 @@
 # v8
 
+**[First installation, backend selection and firmware updates](docs/16-SETUP.md)**
+
 V8 is the active firmware for the TTGO T-Call. It receives Oracle SMS jobs over MQTT and keeps support for Firebase calls, settings, archives and legacy SMS producers.
 
 ## Goals

@@ -1,10 +1,14 @@
-# TTGO T-Call ESP32 — GSM SMS/Call Gateway
+# TTGO T-Call V8
 
-Firmware for the **LilyGO TTGO T-Call ESP32** (SIM800 GSM modem + DHT sensor + SSD1306 OLED) that runs as a **two-way SMS and call gateway** with a Firebase control plane, a local web dashboard, ntfy push notifications, and ThingSpeak telemetry.
+Turn a LilyGO TTGO T-Call with a SIM800 modem into an SMS and call gateway. **[Start here to set up V8](v8/docs/16-SETUP.md)**.
 
-Queue an SMS or call in Firestore (from the dashboard, or later from a Rails backend) → the device claims it, enforces allow-list and per-number daily quotas, sends/dials over GSM, and writes the result back. Incoming SMS and calls are archived to Firestore and pushed to ntfy.
+| Your setup | What to run |
+| --- | --- |
+| Existing Oracle gateway | Applications submit over HTTPS. V8 receives jobs over MQTT with TLS. |
+| Firebase only | V8 checks Firestore for pending messages. No separate Python server is needed. |
+| Your own server | Run a compatible MQTT broker and job service on your own host. |
 
-> **Active version: [`/v8`](v8).** Everything else lives in [`/archive`](archive) for reference — including **`archive/v5`, the behavioral source of truth** for legacy phone-number and SMS/call identity rules.
+Only [v8](v8) is needed to build. [Archive](archive) contains earlier sketches, test tools and the original Python bridge. For a small source download from a checkout, run `git archive --format=zip --output=TTGO-V8.zip HEAD v8 LICENSE`. Keep personal firmware images private because they contain credentials.
 
 ## Hardware
 
@@ -17,36 +21,12 @@ Queue an SMS or call in Firestore (from the dashboard, or later from a Rails bac
 
 Full map: [`v8/docs/02-PIN-MAP.md`](v8/docs/02-PIN-MAP.md). Diagram: `archive/TTGO-T-call-Pinout-Diagram-Large.jpg`.
 
-## Quick start
-
-```sh
-# 1. Toolchain + libraries
-arduino-cli core update-index
-arduino-cli core install esp32:esp32
-arduino-cli lib install ArduinoJson
-arduino-cli lib install "Firebase Arduino Client Library for ESP8266 and ESP32"
-arduino-cli lib install "DHT sensor library"
-arduino-cli lib install "Adafruit SSD1306"
-
-# 2. Secrets — copy the template and fill in WiFi / Firebase / ntfy / ThingSpeak
-cp v8/sms_calls/secrets.example.h v8/sms_calls/secrets.h
-
-# 3. Compile + upload (use the port from `arduino-cli board list`)
-OPTIONS="PartitionScheme=huge_app,FlashMode=dio,FlashFreq=80,FlashSize=4M,UploadSpeed=921600,DebugLevel=none,EraseFlash=none"
-arduino-cli compile --fqbn esp32:esp32:esp32 --board-options "$OPTIONS" v8/sms_calls
-arduino-cli upload -p /dev/ttyACM0 --fqbn esp32:esp32:esp32 --board-options "$OPTIONS" v8/sms_calls
-```
-
-The verified laptop setup is documented in `v8/docs/15-LAPTOP-SETUP.md`. Read its launcher section before installing the graphical Arduino IDE.
-
-The web UI assets in `v8/sms_calls/data/` are flashed **separately** as the SPIFFS image (see [`v8/README.md`](v8/README.md) for the `mkspiffs`/`esptool` commands). Then open `http://<device-ip>:<port>/dashboard.html`.
-
 ## What v8 does
 
-- **Outgoing queue** — polls Firestore every 10 s with a server-side query for `status == pending` only (finished jobs are never downloaded). Grabs up to **5 pending SMS** per batch and sends them one at a time with a random **5–30 s anti-SIM-ban gap**; the next batch isn't fetched until the current one drains. A batch that can't finish in 5 min is abandoned (rescue) with an alert. Calls are processed one per poll.
+- **Firebase queue** — polls Firestore every 10 s with a server-side query for `status == pending` only (finished jobs are never downloaded). Grabs up to **5 pending SMS** per batch and sends them one at a time with a random **5–30 s anti-SIM-ban gap**; the next batch isn't fetched until the current one drains. A batch that can't finish in 5 min is abandoned (rescue) with an alert. Calls are processed one per poll.
 - **Block-list + rate limit** — any number is sent/dialed unless it's in an outgoing block list; a global daily/weekly/monthly SMS limit (RTDB runtime) still applies. No allow-list, no per-number quota.
 - **Block-list** — incoming calls/SMS from blocked senders (numeric **or** alphanumeric IDs like `JAZZ`) are archived without notifying.
-- **Editable WiFi** — set two WiFi networks from the dashboard; saved to SPIFFS and tried before the `secrets.h` networks on next boot, then AP fallback. No reflash needed to change networks.
+- **Editable WiFi** — set two WiFi networks from the dashboard; saved to LittleFS and tried before the `secrets.h` networks on next boot, then AP fallback. No reflash needed to change networks.
 - **Runtime settings sync** — `jobLogs`, push-log toggles, DHT interval, SMS limits, and ntfy URL live in RTDB `/ttgo_tcall/settings/runtime`; edit them in the dashboard and the device re-reads on startup, every 5 min, or on demand via the **Sync** button / serial `sync`. Telemetry is pushed at most once per minute.
 - **SIM package tracking** — auto-detects the operator's subscription SMS (configurable token match), records expiry in RTDB `/ttgo_tcall/package`, blocks outgoing SMS once the bundle lapses (`failed`/`package_expired`), and ntfy-reminds ~1 day before expiry. Fails open when the package state is unknown. See [`v8/docs/14-PACKAGE-SUBSCRIPTION.md`](v8/docs/14-PACKAGE-SUBSCRIPTION.md).
 - **Self-healing connectivity** — retries STA WiFi every 5 min in AP/OFFLINE mode, and re-initializes **Firebase + ThingSpeak** (rate-limited to every 90 s, and re-checked right before each telemetry push) whenever WiFi is up but a cloud service never came online (router up but uplink not ready at boot).
@@ -54,17 +34,13 @@ The web UI assets in `v8/sms_calls/data/` are flashed **separately** as the SPIF
 - **Serial `[JOB]` logs** — see every claim, validation, quota check, send/dial, and final status (toggle with the `jobLogs` flag).
 - **Telemetry** — temperature/humidity to Firebase RTDB and ThingSpeak; device heartbeat (battery, signal, operator) to Firestore.
 - **ntfy channels** — two topics, real URLs configured only via the gitignored `secrets.h` / RTDB runtime, never hardcoded or committed (an ntfy topic name is itself a bearer credential — whoever knows it can publish to or subscribe to the channel):
-  - **user-facing** (`ntfyUrl`) — incoming SMS/calls, package subscription + expiry reminders, WiFi-config-via-SMS confirmations (includes the saved WiFi password).
+  - **user-facing** (`ntfyUrl`) — incoming SMS/calls, package subscription + expiry reminders, network events.
   - **operational log/error** (`ntfyLogUrl`) — job lifecycle (pending → processing → sent/failed), rate-limit and rescue alerts, boot line, and incoming SMS from a sender on `blockedIncomingSms`. Chatty by design — subscribe and mute it.
-- **No MQTT.** SPIFFS is the local config fallback. AP fallback is intentional.
+- **Oracle delivery** uses a TLS connection and a local receipt journal to avoid sending the same attempt twice. Only one outgoing SMS route is active at a time.
 
 ## Documentation
 
 Specs live in [`v8/docs/`](v8/docs) — implementation checklist, feature inventory, pin map, boot sequence, config precedence, Firestore design, rate limiting, number rules, API endpoints, logging standard, server SMS flow, runtime-settings sync, and ThingSpeak. Start there before changing firmware, and keep them in sync with the code.
-
-## Roadmap
-
-A Rails backend (and, later, a mobile front-end) will enqueue SMS/call jobs into the same Firestore collections the dashboard uses, so the device stays a thin executor.
 
 ## Future Ideas
 

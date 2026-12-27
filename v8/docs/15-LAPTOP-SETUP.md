@@ -180,8 +180,8 @@ $MKLITTLEFS -l /tmp/fs-backup.bin
 $MKLITTLEFS -u /tmp/old-fs /tmp/fs-backup.bin
 ```
 
-Build a staging copy from `v8/sms_calls/data`, then copy `v8_config.json` and
-`wifi_nets.json` from the unpacked backup into it. If the saved wireless
+Build a staging copy from `v8/sms_calls/data`, then copy `v8_config.json`,
+`wifi_nets.json` and any `oracle-*.log` receipt journals from the unpacked backup into it. Keep the journals private and on the same board so an outstanding job cannot lose its record of a previous modem submission. If the saved wireless
 networks must change, update `secrets.h` first and update those two files from
 it. Do not write passwords into a document or into any tracked file.
 
