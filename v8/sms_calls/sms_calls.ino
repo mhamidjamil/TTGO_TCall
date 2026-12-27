@@ -611,6 +611,12 @@ static bool parseWifiConfigSms(const String &text, String &outSsid, String &outP
   return outSsid.length() > 0;
 }
 
+static String dashboardAddress() {
+  const IPAddress ip = wifiManager.localIp();
+  if (ip == IPAddress(0, 0, 0, 0)) return "offline, connect Wi-Fi first";
+  return String("http://") + ip.toString() + ":" + String(runtimeConfig.webServerPort) + "/dashboard.html";
+}
+
 // Handle one incoming SMS, live from the modem or drained off the SIM. Being on
 // the incoming ignore list never skips any of this — the message is still decoded,
 // parsed for a subscription, archived and deleted; only the notification channel
@@ -627,16 +633,21 @@ static bool processIncomingSms(const String &rawNumber, const String &rawMessage
   String commandType = norm.text;
   commandType.trim();
   commandType.toLowerCase();
-  if (commandType == "protocol" || commandType == "help" || commandType.startsWith("wifi ") || commandType.startsWith("[newwifi")) {
+  if (commandType == "status" || commandType == "url" || commandType == "protocol" || commandType == "help" || commandType.startsWith("wifi ") || commandType.startsWith("[newwifi")) {
     bool saved = false;
     bool reboot = false;
     bool authorized = isAdminOrAuthentic(number);
-    const char *usage = "WIFI ADD: \"My Home WiFi\" \"my secret password\"\nQuotes inside? WIFI ADD: My \"Home\" WiFi|my password\nREBOOT replaces ADD to restart. Text PROTOCOL for route code.";
+    const char *usage = "WIFI ADD: \"My Home WiFi\" \"my secret password\"\nQuotes inside? WIFI ADD: My \"Home\" WiFi|my password\nREBOOT saves and restarts. STATUS: URL. PROTOCOL: code.";
     const char *reply = usage;
-    String pinReply;
-    if (authorized && commandType == "protocol") {
-      pinReply = String("SMS route code: ") + webDashboard.issueProtocolPin() + ". Valid for 5 minutes. Enter at " + webDashboard.docsUrl();
-      reply = pinReply.c_str();
+    String commandReply;
+    if (authorized && (commandType == "status" || commandType == "url")) {
+      commandReply = String("Status: ") + wifiManager.modeName() + " " + wifiManager.localIp().toString() +
+                     " SMS: " + (legacySmsEnabled() ? "Firebase" : (oracleSms.online() ? "Oracle online" : "Oracle waiting")) +
+                     "\nURL: " + dashboardAddress();
+      reply = commandReply.c_str();
+    } else if (authorized && commandType == "protocol") {
+      commandReply = String("SMS route code: ") + webDashboard.issueProtocolPin() + ". Valid for 5 minutes. Enter at " + webDashboard.docsUrl();
+      reply = commandReply.c_str();
     } else if (authorized && commandType != "help") {
       String ssid, pass;
       String command = norm.text;
@@ -1253,7 +1264,7 @@ static void printDhtStatus(const char *source) {
 static void printCommandHelp() {
   Serial.println("[CMD] available commands:");
   Serial.println(" - dht    : print temperature and humidity");
-  Serial.println(" - status : print wifi/ip/firebase status");
+  Serial.println(" - status : print Wi-Fi, IP, Firebase and SMS status with the dashboard URL");
   Serial.println(" - sync   : sync runtime settings from Firebase now");
   Serial.println(" - ntfy test | test ntfy : send ntfy test notification");
   Serial.println(" - show sms : list all SMS messages with SIM indexes");
@@ -1262,6 +1273,7 @@ static void printCommandHelp() {
   Serial.println(" - delete all sms : delete every SMS from SIM memory");
   Serial.println(" - wifi list : list saved WiFi networks");
   Serial.println(" - wifi add: \"My Home WiFi\" \"my secret password\" : save a network for the next boot or reconnect");
+  Serial.println(" - url : print the current dashboard URL");
   Serial.println(" - SMS HELP : Wi-Fi instructions for authorized numbers");
   Serial.println(" - SMS WIFI REBOOT: Network Name|Password : save and restart");
   Serial.println(" - protocol pin : get a single-use code for the SMS route on /help");
@@ -1512,6 +1524,10 @@ static void handleSerialCommand(String command) {
     Serial.printf("[PROTOCOL] %u\n", webDashboard.issueProtocolPin());
     return;
   }
+  if (command == "url") {
+    Serial.println(String("URL: ") + dashboardAddress());
+    return;
+  }
   if (command == "status") {
     Serial.print("[STATUS] wifi=");
     Serial.print(wifiManager.modeName());
@@ -1524,6 +1540,7 @@ static void handleSerialCommand(String command) {
     Serial.print(" legacy_sms=");
     Serial.print(legacySmsEnabled() ? "on" : "off");
     Serial.println(" firmware=" TTGO_FIRMWARE_VERSION);
+    Serial.println(String("URL: ") + dashboardAddress());
     return;
   }
   if (command == "help" || command == "?") {

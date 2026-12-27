@@ -4,6 +4,8 @@ Full guide for configuring, adding, and removing WiFi networks on the TTGO T-Cal
 
 ---
 
+Text **STATUS** or **URL** from an authorized phone, or enter either command over USB. Open the returned dashboard link from the same Wi-Fi network. Ask again if the router assigns a different address.
+
 ## How It Works
 
 The device maintains a **dynamic list** of saved WiFi networks in LittleFS (`/wifi_nets.json`). On every boot (or reconnect attempt) it tries each network in this order:
