@@ -11,7 +11,7 @@
 ## Oracle SMS provisioning
 
 - Set the broker URI, module name, password and trusted certificate in the ignored `secrets.h`. These settings are never loaded from Firebase or copied to the device dashboard.
-- A provisioned firmware image subscribes to Oracle for new outgoing SMS. A disconnected broker leaves jobs waiting on Oracle. An unprovisioned build uses the Firebase SMS queue. Enable the legacy queue alongside Oracle only when each producer writes to a single queue.
+- A provisioned firmware image subscribes to Oracle for new outgoing SMS. A disconnected broker leaves jobs waiting on Oracle. An unprovisioned build uses the Firebase SMS queue. With Oracle selected, the board also checks pending TextGate messages. Each producer must submit each message to only one queue. The runtime setting `firebaseSyncDelaySeconds` overrides the 600 second fallback interval independently of the normal Firebase-only polling interval.
 - Firebase still provides the legacy calls queue, incoming archives, device controls and settings. Oracle owns its queue and segment allowances.
 
 ## WiFi credentials

@@ -1,4 +1,5 @@
 #include "FirebaseManager.h"
+#include "Logger.h"
 
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
@@ -343,6 +344,7 @@ void setTimestampField(JsonObject fields, const char *name, unsigned long epochS
 
 void parseFirestoreJob(const JsonObjectConst &document, FirestoreJob &outJob) {
   outJob = FirestoreJob();
+  outJob.updateTime = document["updateTime"] | "";
   outJob.id = firestoreDocumentId(document["name"] | "");
   JsonObjectConst fields = document["fields"].as<JsonObjectConst>();
   outJob.phoneNumber = firestoreStringField(fields, "phone_number");
@@ -771,6 +773,26 @@ bool FirebaseManager::pushStartupStatus(const String &bootTime, const String &wi
     return false;
   }
 
+  return true;
+}
+
+bool FirebaseManager::fetchFirebaseSyncDelay(uint32_t &seconds) {
+  if (!ensureAuthenticated()) return false;
+  String response;
+  int status = 0;
+  if (!httpGetJson(buildPathUrl(rootPathFromConfig() + "/settings/runtime/firebaseSyncDelaySeconds"), response, status)) return false;
+  if (status != 200) {
+    setHttpStatusError(error, "Firebase SMS interval", status, response);
+    return false;
+  }
+  StaticJsonDocument<64> value;
+  if (deserializeJson(value, response)) {
+    error = "Invalid Firebase SMS interval response";
+    return false;
+  }
+  const uint32_t delaySeconds = value.as<JsonVariantConst>().is<uint32_t>() ? value.as<uint32_t>() : 0;
+  seconds = delaySeconds >= 5 && delaySeconds <= 3600 ? delaySeconds : 600;
+  if (seconds != delaySeconds) Logger::warn("SMS", "Missing or invalid firebaseSyncDelaySeconds, using 600");
   return true;
 }
 
@@ -1238,11 +1260,12 @@ bool FirebaseManager::claimJob(const String &collectionPath, const FirestoreJob 
 
   String claimResponse;
   int claimStatus = 0;
-  // exists=true precondition: a claim must UPDATE the queued job, never create a
-  // new document. If the id were ever mis-routed again, Firestore now rejects the
-  // write (409) instead of silently spawning a ghost job.
+  if (job.status != "pending" || !job.updateTime.length()) {
+    error = "Missing pending job version";
+    return false;
+  }
   String claimUrl = buildFirestoreUrl(collectionPath + "/" + urlEncodeDocId(job.id)) +
-                    "?currentDocument.exists=true"
+                    "?currentDocument.updateTime=" + urlEncodeDocId(job.updateTime) +
                     "&updateMask.fieldPaths=status"
                     "&updateMask.fieldPaths=processing_started_at"
                     "&updateMask.fieldPaths=processing_started_epoch";

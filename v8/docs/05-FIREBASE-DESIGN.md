@@ -142,7 +142,7 @@ WiFi pairs are optional and managed from the dashboard WiFi tab. The device read
 Full field reference and the app enqueue contract: [10-SERVER-SMS-FLOW.md](10-SERVER-SMS-FLOW.md).
 
 ### Queue processing
-Each poll cycle the device claims one pending SMS job and one pending call job (`pending → in_progress`), validates `device.active` and the outgoing block lists, enforces the global SMS rate limit (RTDB), performs the GSM action, then writes the final status (`sent`/`called`/`blocked`/`failed`) back to the job doc. Jobs stuck in `in_progress` > 5 minutes are reset to `pending`.
+Each poll cycle the device claims one pending SMS job and one pending call job (`pending → in_progress`), validates `device.active` and the outgoing block lists, enforces the global SMS rate limit (RTDB), performs the GSM action, then writes the final status (`sent`/`called`/`blocked`/`failed`) back to the job doc. With Oracle selected, the fallback scan takes only pending texts and leaves uncertain submissions alone. The original Firebase-only recovery of stuck jobs after five minutes remains available in Firebase mode.
 
 ## Legacy RTDB Data Model
 

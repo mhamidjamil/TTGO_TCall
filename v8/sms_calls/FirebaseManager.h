@@ -19,6 +19,7 @@ struct FirebaseCommand {
 // id == phoneNumber. enqueBy records which app/user created the job (for future
 // reply linking); the firmware only preserves it.
 struct FirestoreJob {
+  String updateTime;
   String id;
   String phoneNumber;
   String message;
@@ -177,6 +178,7 @@ public:
   bool fetchBlockLists(BlockLists &out, bool &outActive);
   // Write connectedSsid to /ttgo_tcall/settings/runtime in RTDB.
   bool saveSmsProtocol(bool firebase);
+  bool fetchFirebaseSyncDelay(uint32_t &seconds);
   bool pushConnectedSsid(const String &ssid);
   // Package/subscription state at RTDB /ttgo_tcall/package. fetch heals defaults
   // (createdNode=true) when the node is missing; push persists the given state.

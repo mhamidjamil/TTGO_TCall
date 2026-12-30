@@ -60,6 +60,9 @@ static bool legacySmsEnabled() {
 static unsigned long lastUiRefresh = 0;
 static unsigned long lastCloudPoll = 0;
 static unsigned long lastLegacySmsPoll = 0;
+static unsigned long lastDelayRead = 0;
+static uint32_t firebaseSyncDelaySeconds = 600;
+static bool delayReadStarted = false;
 static unsigned long lastTelemetryPush = 0;
 static unsigned long lastThingSpeakPush = 0;
 static unsigned long lastRuntimeSettingsSync = 0;
@@ -1027,7 +1030,10 @@ static bool processOtpJob() {
     pushLog("otp failed", normalizedNumber + " rate limit (" + limitReason + ")");
     firebaseManager.updateSmsJobStatus(otpJob, "failed", limitReason);
   } else {
-    firebaseManager.claimSmsJob(otpJob);
+    if (!firebaseManager.claimSmsJob(otpJob)) {
+      Logger::warn("SMS", "TextGate verification claim failed, skipping send");
+      return false;
+    }
     pushLog("otp processing", String("sending verification code to ") + normalizedNumber);
     bool sent = smsManager.sendMessage(normalizedNumber, otpJob.message);
     if (sent) {
@@ -1177,7 +1183,11 @@ static void driveSmsBatch() {
       smsBatchIndex = 0;
       return;
     }
-    firebaseManager.claimSmsJob(job);
+    if (!firebaseManager.claimSmsJob(job)) {
+      Logger::warn("SMS", ("TextGate claim failed for " + job.id + ", skipping send").c_str());
+      smsBatchIndex++;
+      return;
+    }
     pushLog("sms processing", String("[") + progress + "] sending to " + normalizedNumber);
     bool sent = smsManager.sendMessage(normalizedNumber, job.message);
     if (sent) {
@@ -1536,9 +1546,9 @@ static void handleSerialCommand(String command) {
     Serial.print(" firebase=");
     Serial.print(firebaseManager.isReady() ? "ready" : "not_ready");
     Serial.print(" sms=");
-    Serial.print(oracleSms.configured() ? (oracleSms.online() ? "oracle_online" : "oracle_waiting") : "firebase_legacy");
-    Serial.print(" legacy_sms=");
-    Serial.print(legacySmsEnabled() ? "on" : "off");
+    Serial.print(legacySmsEnabled() ? "firebase" : (oracleSms.online() ? "oracle_online" : "oracle_waiting"));
+    Serial.print(" firebaseSyncDelaySeconds=");
+    Serial.print(legacySmsEnabled() ? runtimeConfig.pollingIntervalSeconds : firebaseSyncDelaySeconds);
     Serial.println(" firmware=" TTGO_FIRMWARE_VERSION);
     Serial.println(String("URL: ") + dashboardAddress());
     return;
@@ -1933,7 +1943,20 @@ void loop() {
   if (firebaseManager.isReady() && millis() >= pendingPollStartMs) {
     const unsigned long now = millis();
     const unsigned long pollInterval = (unsigned long)runtimeConfig.pollingIntervalSeconds * 1000UL;
-    const bool pollSms = legacySmsEnabled() && now - lastLegacySmsPoll >= pollInterval;
+    const bool firebaseOnly = legacySmsEnabled();
+    if (!firebaseOnly && (!delayReadStarted || now - lastDelayRead >= 30000UL)) {
+      lastDelayRead = now;
+      const uint32_t previous = firebaseSyncDelaySeconds;
+      if (!firebaseManager.fetchFirebaseSyncDelay(firebaseSyncDelaySeconds)) {
+        Logger::warn("FIREBASE", "Could not refresh firebaseSyncDelaySeconds, retaining interval");
+      } else if (!delayReadStarted || previous != firebaseSyncDelaySeconds) {
+        printRuntimeSettingChange("firebaseSyncDelaySeconds", String(previous), String(firebaseSyncDelaySeconds));
+      }
+      delayReadStarted = true;
+    }
+    const unsigned long smsInterval = firebaseOnly ? pollInterval : firebaseSyncDelaySeconds * 1000UL;
+    const bool pollSms = !awaitingSmsBody && (firebaseOnly || !smsBatchCount) &&
+                         now - lastLegacySmsPoll >= smsInterval;
     if (pollSms) {
       lastLegacySmsPoll = now;
       processOtpJob();

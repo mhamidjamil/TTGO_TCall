@@ -7,6 +7,10 @@ Allow selected runtime behavior to be controlled from Firebase Realtime Database
 - Runtime settings: `/ttgo_tcall/settings/runtime`
 
 ## Runtime Variables
+- `firebaseSyncDelaySeconds` (whole number, 5 to 3600)
+  - With Oracle selected, check the TextGate queue for pending messages every 600 seconds by default. Use 5 or 10 during an outage, then restore 600. This does not change the primary route or call polling.
+  - The board reads this setting at connection and every 30 seconds independently of the five-minute full settings refresh. Missing or invalid values use 600. A network error keeps the last good interval. The serial `status` command shows the effective interval.
+  - A busy modem, an active batch or a sending limit can postpone delivery. The setting controls queue checks, not the gap between modem sends.
 - `intervalOfDhtSeconds` (number)
   - Meaning: telemetry push interval in seconds.
   - Default: `60`

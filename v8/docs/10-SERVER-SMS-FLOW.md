@@ -4,14 +4,14 @@
 
 New applications submit outgoing SMS to the Oracle HTTPS API. Oracle owns scheduling, limits and retry decisions. The module subscribes to its own job topic over verified TLS, records a send attempt before contacting the modem and reports the outcome to Oracle. See the [device protocol](https://github.com/mhamidjamil/sms-gateway/blob/main/docs/device-protocol.md).
 
-With Oracle selected, the board skips Firebase outgoing SMS queries. Calls, incoming records and settings still use Firebase. With no valid broker configuration, V8 uses the legacy queue. Select one outgoing route at a time using [the setup guide](16-SETUP.md). A broker outage does not move outstanding jobs into Firebase.
+With Oracle selected, the board also checks pending Firebase messages at the [configured interval](11-RUNTIME-SETTINGS-SYNC.md), initially every ten minutes. Both sources share a single modem loop. A producer must never copy a job already accepted by Oracle. Calls, incoming records and settings still use Firebase. With no valid broker configuration, V8 uses the legacy queue. Select one outgoing route at a time using [the setup guide](16-SETUP.md). A broker outage does not move outstanding jobs into Firebase.
 
 Oracle receives a confirmed modem acknowledgment or a definite rejection. A timeout after handing the message to the modem is unconfirmed. Replaying that attempt or rebooting cannot trigger another modem submission. The physical module can acknowledge simulation jobs without touching the modem.
 
 The rest of this guide describes the legacy Firebase contract.
 
 
-How a backend (Rails, etc.) or the dashboard enqueues SMS and calls, and reads results. The device polls Firestore every 10 s, claims pending work, enforces block lists + global SMS limits, performs the GSM action, and writes the result back.
+How a backend (Rails, etc.) or the dashboard enqueues SMS and calls, and reads results. The device polls Firestore on the selected schedule, claims pending work, enforces block lists + global SMS limits, performs the GSM action, and writes the result back.
 
 ## How the device drains the queue
 
@@ -57,7 +57,7 @@ Create/overwrite `sim_module/sms/sms_jobs/{number}`:
 
 - `phone_number` should be canonical `+<countrycode><number>`. The device normalizes anyway, but the **document id must match** what the device looks up, so use the canonical number as the id.
 - **Canonical format is E.164 WITH the leading `+`** (`+923001234567`) for both the doc id and `phone_number` — the app and the device must agree on this. The device percent-encodes the `+` (`%2B`) in every REST URL; an unencoded `+` is decoded as a *space* by Google's front-end, which used to route status updates to a ghost document and left the real job `pending` forever (endless resend loop — fixed).
-- Device write-safety: all job claims/status updates carry a `currentDocument.exists=true` precondition (the device can never accidentally *create* a job doc), and a device-side loop guard marks a job `failed`/`duplicate_guard` if the exact same id+message was already sent within the last 15 minutes but reappears as pending.
+- Device write-safety: job claims require the exact pending document version. Status updates require an existing document (the device can never accidentally *create* a job doc), and a device-side loop guard marks a job `failed`/`duplicate_guard` if the exact same id+message was already sent within the last 15 minutes but reappears as pending.
 - `enque_by` is free-form and preserved untouched — use it to link a future reply back to the originating app/user.
 - Required: `message`, `status: "pending"`.
 

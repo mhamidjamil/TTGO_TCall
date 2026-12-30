@@ -212,7 +212,7 @@ WIFI REBOOT: "My Home WiFi" "my secret password"</pre>
 
 <h2 id="protocol">Outgoing SMS</h2>
 <div class="box">
-<p>Active route: <strong id="active"></strong>. Only one route runs at a time. Calls and incoming records stay on Firebase.</p>
+<p>Active route: <strong id="active"></strong>. Oracle also checks TextGate for pending fallback messages. Calls and incoming records stay on Firebase.</p>
 <form id="route">
 <label>Communication protocol <select name="provider"><option value="oracle">Oracle</option><option value="firebase">TextGate Firebase</option></select></label>
 <p>Text <code>PROTOCOL</code> from an authorized number for a single-use code valid for five minutes.</p>
@@ -224,7 +224,7 @@ const form=document.getElementById('route'), result=document.getElementById('res
 async function refreshRoute(){
  const r=await fetch('/api/sms-protocol',{signal:AbortSignal.timeout(5000)});
  const state=await r.json();
- document.getElementById('active').textContent=state.provider==='oracle'?'Oracle on, Firebase off':'Firebase on, Oracle off';
+ document.getElementById('active').textContent=state.provider==='oracle'?'Oracle with TextGate fallback':'Firebase on, Oracle off';
  form.elements.provider.value=state.provider;
  return state.result;
 }
@@ -310,7 +310,7 @@ form.onsubmit=async e=>{
 <ul>
 <li>The device first restores counters from Firebase.</li>
 <li>The dashboard can request a runtime settings sync with the Sync Device Settings button.</li>
-<li>A provisioned Oracle queue pushes outgoing SMS over an encrypted connection. Firebase continues to supply legacy calls and settings. Unprovisioned firmware uses the Firebase SMS queue.</li>
+<li>A provisioned Oracle queue pushes outgoing SMS over an encrypted connection. Firebase supplies pending fallback texts, calls and settings. Set firebaseSyncDelaySeconds in runtime settings to change the fallback interval (default 600 seconds). Unprovisioned firmware uses the Firebase SMS queue.</li>
 <li>The DHT reading always goes to the OLED, this dashboard and ThingSpeak. Set <code>pushDhtToFirebase</code> to <code>true</code> to mirror it into the Realtime Database as well.</li>
 </ul>
 </body></html>
