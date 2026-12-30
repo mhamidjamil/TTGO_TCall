@@ -15,7 +15,9 @@ How a backend (Rails, etc.) or the dashboard enqueues SMS and calls, and reads r
 
 ## How the device drains the queue
 
-- Every 10 s the device runs a server-side query (`runQuery`) for `status == "pending"` only, so finished (`sent`/`failed`/`blocked`) jobs are never downloaded — the queue scales to any size and completed jobs are simply ignored (cleanup, if any, is a separate backend concern, not the device's).
+- Pending TextGate texts expire after **one hour**. The device reads the Firestore creation timestamp in UTC, falling back to the server creation time when needed. It checks age before processing, again while draining a batch and at the final modem prompt. A missing clock defers the send. A lost acknowledgment after submitting to the modem is never evidence of a queue timeout.
+- A full page containing expired messages triggers another scan after five seconds to clear the backlog without waiting a full polling interval for every five rows. A timed out message consumes no modem allowance.
+- At each regular check the device runs a server-side query (`runQuery`) for `status == "pending"` only, so finished (`sent`/`failed`/`blocked`) jobs are never downloaded — the queue scales to any size and completed jobs are simply ignored (cleanup, if any, is a separate backend concern, not the device's).
 - It grabs up to **5 pending SMS jobs** per batch and sends them **one at a time** with a random **5–30 s gap** between actual sends (anti-SIM-ban pacing). The next batch of 5 is not fetched until the current batch is fully drained.
 - Each send is gated by the global rate limit and the SIM package validity; when the daily/weekly/monthly limit is hit, the remaining jobs are left `pending` (for the next window) and an ntfy alert is sent.
 - If a batch cannot finish within **5 minutes** (e.g. a wedged send), it is abandoned ("rescue") with an ntfy alert and the unprocessed jobs stay `pending` for re-fetch — the device never gets stuck on one batch.
@@ -85,9 +87,10 @@ Create/overwrite `sim_module/calls/call_jobs/{number}`:
 | `sent` | SMS handed to the modem |
 | `called` | missed call placed (see `user_picked`, `duration_seconds`) |
 | `blocked` | number is in the outgoing block list (`error: "blocked_outgoing"`) or device inactive (`error: "device_inactive"`) |
+| `timeout` | expired while waiting for the modem, never submitted or retried |
 | `failed` | invalid number, send error, package expired (`error: "package_expired"`), or global SMS rate limit reached (`error` explains) |
 
-Jobs stuck in `in_progress` for more than 5 minutes are reset to `pending` automatically. Rate-limited jobs are left `pending` (not failed) so they retry once the window resets.
+Only the Firebase-only route resets jobs stuck in `in_progress` for more than five minutes. The original deadline still applies. Rate-limited jobs are left `pending` (not failed) so they retry once the window resets.
 
 ## Read incoming
 

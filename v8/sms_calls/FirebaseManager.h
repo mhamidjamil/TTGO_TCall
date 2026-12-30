@@ -20,6 +20,7 @@ struct FirebaseCommand {
 // reply linking); the firmware only preserves it.
 struct FirestoreJob {
   String updateTime;
+  unsigned long expiresAt = 0;
   String id;
   String phoneNumber;
   String message;

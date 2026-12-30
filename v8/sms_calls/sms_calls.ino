@@ -140,6 +140,7 @@ static const int kSmsBatchMax = 5;
 static FirestoreJob smsBatch[kSmsBatchMax];
 static int smsBatchCount = 0;
 static int smsBatchIndex = 0;
+static bool clearingExpiredSms = false;
 static unsigned long nextSmsSendAtMs = 0;
 static unsigned long smsBatchStartedMs = 0;
 static const unsigned long smsBatchRescueMs = 5UL * 60UL * 1000UL;
@@ -1002,6 +1003,26 @@ static bool processCallJob() {
   return true;
 }
 
+static bool expireTextGateJob(const FirestoreJob &job) {
+  if (!firebaseManager.updateSmsJobStatus(job, "timeout", "queue_timeout")) {
+    Logger::warn("SMS", ("Timeout write failed for " + job.id).c_str());
+    return false;
+  }
+  Serial.println("[SMS] timeout job=" + job.id);
+  return true;
+}
+
+static bool textGateJobReady(const FirestoreJob &job) {
+  const unsigned long now = wallClockEpochSeconds();
+  if (!job.expiresAt || now < 1600000000UL) {
+    Logger::warn("SMS", "Deferring TextGate job until its age is known");
+    return false;
+  }
+  if (now < job.expiresAt) return true;
+  expireTextGateJob(job);
+  return false;
+}
+
 // Highest-priority path: verification codes. Runs BEFORE calls and the regular
 // batch on every poll. OTPs are sent immediately (no 5–30 s anti-ban gap — they
 // are rare and time-critical) and BYPASS the package-expired gate: if the SIM
@@ -1014,6 +1035,7 @@ static bool processOtpJob() {
     return false;
   }
 
+  if (!textGateJobReady(otpJob)) return false;
   String normalizedNumber = normalizePhoneNumber(otpJob.phoneNumber);
   bool active = true;
   String limitReason;
@@ -1035,8 +1057,11 @@ static bool processOtpJob() {
       return false;
     }
     pushLog("otp processing", String("sending verification code to ") + normalizedNumber);
-    bool sent = smsManager.sendMessage(normalizedNumber, otpJob.message);
-    if (sent) {
+    otpJob.status = "in_progress";
+    const SmsSubmission result = smsManager.submitMessage(normalizedNumber, otpJob.message,
+        uint64_t(otpJob.expiresAt) * 1000, SmsSubmission::Expired);
+    if (result == SmsSubmission::Expired) return expireTextGateJob(otpJob);
+    if (result == SmsSubmission::Sent) {
       recordSent(sendFingerprint(otpJob.id, otpJob.message));
       rateLimitManager.recordSend(wallClockEpochSeconds());
       pushCounterSnapshot();
@@ -1053,23 +1078,8 @@ static bool processOtpJob() {
   return true;
 }
 
-// Grab up to kSmsBatchMax PENDING SMS jobs (server-side query) into the batch.
-// Called only when the batch is empty, so the next 5 are not fetched until the
-// current batch is fully drained (as requested). Skips fetching while rate-
-// limited so we never pull jobs we cannot send.
 static void fetchSmsBatch() {
-  String reason;
-  if (!rateLimitManager.canSend(reason)) {
-    if (!rateLimitAlerted) {
-      rateLimitAlerted = true;
-      ntfyManager.notify("sms limit reached",
-                         String("SMS rate limit hit (") + reason + "). Sending paused until the window resets.");
-      logJob(String("sms fetch paused reason=") + reason);
-    }
-    return;
-  }
-  rateLimitAlerted = false;
-
+  clearingExpiredSms = false;
   int count = 0;
   if (!firebaseManager.fetchPendingSmsJobs(smsBatch, kSmsBatchMax, count)) {
     // Usually a transient HTTPClient read timeout (code=-11): the request went
@@ -1085,6 +1095,11 @@ static void fetchSmsBatch() {
   int kept = 0;
   for (int i = 0; i < count; ++i) {
     if (smsBatch[i].kind != "otp") {
+      const unsigned long now = wallClockEpochSeconds();
+      if (smsBatch[i].expiresAt && now >= smsBatch[i].expiresAt) {
+        if (expireTextGateJob(smsBatch[i]) && count == kSmsBatchMax) clearingExpiredSms = true;
+        continue;
+      }
       if (kept != i) {
         smsBatch[kept] = smsBatch[i];
       }
@@ -1100,6 +1115,13 @@ static void fetchSmsBatch() {
     }
     return;
   }
+  String reason;
+  if (!rateLimitManager.canSend(reason)) {
+    if (!rateLimitAlerted) ntfyManager.notify("sms limit reached", "Sending paused until the limit resets.");
+    rateLimitAlerted = true;
+    return;
+  }
+  rateLimitAlerted = false;
   smsBatchCount = count;
   smsBatchIndex = 0;
   smsBatchStartedMs = millis();
@@ -1140,6 +1162,10 @@ static void driveSmsBatch() {
   }
 
   FirestoreJob &job = smsBatch[smsBatchIndex];
+  if (!textGateJobReady(job)) {
+    smsBatchIndex++;
+    return;
+  }
   String normalizedNumber = normalizePhoneNumber(job.phoneNumber);
   String progress = String(smsBatchIndex + 1) + "/" + String(smsBatchCount);
   bool didSend = false;
@@ -1189,8 +1215,12 @@ static void driveSmsBatch() {
       return;
     }
     pushLog("sms processing", String("[") + progress + "] sending to " + normalizedNumber);
-    bool sent = smsManager.sendMessage(normalizedNumber, job.message);
-    if (sent) {
+    job.status = "in_progress";
+    const SmsSubmission result = smsManager.submitMessage(normalizedNumber, job.message,
+        uint64_t(job.expiresAt) * 1000, SmsSubmission::Expired);
+    if (result == SmsSubmission::Expired) {
+      expireTextGateJob(job);
+    } else if (result == SmsSubmission::Sent) {
       didSend = true;
       recordSent(sendFingerprint(job.id, job.message));
       rateLimitManager.recordSend(wallClockEpochSeconds());
@@ -1954,7 +1984,8 @@ void loop() {
       }
       delayReadStarted = true;
     }
-    const unsigned long smsInterval = firebaseOnly ? pollInterval : firebaseSyncDelaySeconds * 1000UL;
+    const unsigned long smsInterval = clearingExpiredSms ? 5000UL :
+                                      (firebaseOnly ? pollInterval : firebaseSyncDelaySeconds * 1000UL);
     const bool pollSms = !awaitingSmsBody && (firebaseOnly || !smsBatchCount) &&
                          now - lastLegacySmsPoll >= smsInterval;
     if (pollSms) {

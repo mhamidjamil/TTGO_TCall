@@ -9,7 +9,8 @@ class SMSManager {
 public:
   bool begin();
   bool sendMessage(const String &number, const String &message);
-  SmsSubmission submitMessage(const String &number, const String &message, uint64_t deadlineMs = 0);
+  SmsSubmission submitMessage(const String &number, const String &message, uint64_t deadlineMs = 0,
+                              SmsSubmission deadlineResult = SmsSubmission::Unknown);
   String listMessages();
   String readMessage(int index);
   bool deleteMessage(int index);

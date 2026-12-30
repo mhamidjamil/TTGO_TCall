@@ -56,7 +56,7 @@ bool SMSManager::sendMessage(const String &number, const String &message) {
   return submitMessage(number, message) == SmsSubmission::Sent;
 }
 
-SmsSubmission SMSManager::submitMessage(const String &number, const String &message, uint64_t deadlineMs) {
+SmsSubmission SMSManager::submitMessage(const String &number, const String &message, uint64_t deadlineMs, SmsSubmission deadlineResult) {
   if (!sendAtCommand("AT+CMGF=1", "OK", 1500)) return SmsSubmission::Failed;
 
   while (Serial1.available()) Serial1.read();
@@ -72,7 +72,7 @@ SmsSubmission SMSManager::submitMessage(const String &number, const String &mess
   gettimeofday(&now, nullptr);
   if (deadlineMs && uint64_t(now.tv_sec) * 1000 + now.tv_usec / 1000 >= deadlineMs) {
     Serial1.write((char)27);
-    return SmsSubmission::Unknown;
+    return deadlineResult;
   }
   Serial1.print(message);
   Serial1.write((char)26);

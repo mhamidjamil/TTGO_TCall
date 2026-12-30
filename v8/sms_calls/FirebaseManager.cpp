@@ -342,6 +342,14 @@ void setTimestampField(JsonObject fields, const char *name, unsigned long epochS
   fields[name]["timestampValue"] = isoTimestampFromEpoch(epochSeconds);
 }
 
+unsigned long firestoreUtcSeconds(const char *timestamp) {
+  int year, month, day, hour, minute, second;
+  if (!timestamp || sscanf(timestamp, "%d-%d-%dT%d:%d:%d", &year, &month, &day, &hour, &minute, &second) != 6 ||
+      year < 2000 || year > 2099 || month < 1 || month > 12 || day < 1 || day > 31 ||
+      hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) return 0;
+  return daysFromCivil(year, month, day) * 86400UL + hour * 3600UL + minute * 60UL + second;
+}
+
 void parseFirestoreJob(const JsonObjectConst &document, FirestoreJob &outJob) {
   outJob = FirestoreJob();
   outJob.updateTime = document["updateTime"] | "";
@@ -358,6 +366,12 @@ void parseFirestoreJob(const JsonObjectConst &document, FirestoreJob &outJob) {
   outJob.error = firestoreStringField(fields, "error");
   outJob.enqueBy = firestoreStringField(fields, "enque_by");
   outJob.kind = firestoreStringField(fields, "kind");
+  const unsigned long created = firestoreUtcSeconds(fields["created_at"]["timestampValue"] | "");
+  const unsigned long serverCreated = firestoreUtcSeconds(document["createTime"] | "");
+  const unsigned long updated = firestoreUtcSeconds(document["updateTime"] | "");
+  unsigned long queued = created ? created : serverCreated;
+  if (updated && queued > updated) queued = updated;
+  if (queued) outJob.expiresAt = queued + (outJob.kind == "otp" ? 600UL : 3600UL);
   outJob.userPicked = firestoreBoolField(fields, "user_picked", false);
   outJob.durationSeconds = firestoreIntField(fields, "duration_seconds", 0);
   outJob.processingStartedEpoch = firestoreEpochField(fields, "processing_started_epoch", 0);
@@ -1368,8 +1382,10 @@ bool FirebaseManager::updateSmsJobStatus(const FirestoreJob &job, const String &
 
   String response;
   int statusCode = 0;
-  String url = buildFirestoreUrl(String(kSmsJobsPath) + "/" + urlEncodeDocId(job.id)) +
-               "?currentDocument.exists=true"
+  const String precondition = status == "timeout" && job.status == "pending"
+      ? "?currentDocument.updateTime=" + urlEncodeDocId(job.updateTime)
+      : String("?currentDocument.exists=true");
+  String url = buildFirestoreUrl(String(kSmsJobsPath) + "/" + urlEncodeDocId(job.id)) + precondition +
                "&updateMask.fieldPaths=status"
                "&updateMask.fieldPaths=completed_at"
                "&updateMask.fieldPaths=completed_epoch"
