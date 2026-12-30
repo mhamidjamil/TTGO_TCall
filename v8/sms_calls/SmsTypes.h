@@ -13,4 +13,12 @@ struct SmsNormalization {
   bool wasDecoded;
 };
 
+struct WeeklySmsCounts {
+  uint32_t sent = 0;
+  uint32_t failed = 0;
+  uint32_t timedOut = 0;
+  uint32_t blocked = 0;
+  uint32_t unconfirmed = 0;
+};
+
 #endif

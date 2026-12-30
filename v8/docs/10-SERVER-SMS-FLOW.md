@@ -92,6 +92,12 @@ Create/overwrite `sim_module/calls/call_jobs/{number}`:
 
 Only the Firebase-only route resets jobs stuck in `in_progress` for more than five minutes. The original deadline still applies. Rate-limited jobs are left `pending` (not failed) so they retry once the window resets.
 
+## Weekly operator report
+
+Starting with the installation week, the board counts confirmed TextGate outcomes and Oracle attempts reported by the modem, including failures, timeouts, blocked texts and uncertain submissions. Weeks start on Monday in Pakistan. Each Monday from 09:00 Pakistan time the configured notification channel receives the preceding week's counts without phone numbers or text. The first week covers only the time after installation. Simulations and replayed Oracle receipts do not count.
+
+A reboot preserves the counters and the oldest unreported week. If delivery fails, the board retries hourly while online and keeps later weeks separate. The serial command `report` previews this week's counts without sending a notification.
+
 ## Read incoming
 
 ```json

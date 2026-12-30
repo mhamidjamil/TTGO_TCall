@@ -50,6 +50,7 @@ static NtfyManager ntfyManager;      // user-facing notifications (ntfyUrl)
 static NtfyManager logNtfy;          // operational log channel (ntfyLogUrl); also carries muted incoming SMS
 static PackageManager packageManager;
 static OracleSmsManager oracleSms;
+static Preferences smsPreferences;
 static bool oracleModemReady = false;
 static unsigned long lastModemRetry = 0;
 
@@ -1003,11 +1004,86 @@ static bool processCallJob() {
   return true;
 }
 
-static bool expireTextGateJob(const FirestoreJob &job) {
-  if (!firebaseManager.updateSmsJobStatus(job, "timeout", "queue_timeout")) {
-    Logger::warn("SMS", ("Timeout write failed for " + job.id).c_str());
+static const uint32_t weekSeconds = 7UL * 86400;
+static const uint32_t mondayOffset = 3UL * 86400 + 5UL * 3600;
+
+static uint32_t reportWeek() {
+  const uint32_t now = wallClockEpochSeconds();
+  if (now < 1600000000UL) return 0;
+  const uint32_t week = (now + mondayOffset) / weekSeconds;
+  if (!smsPreferences.isKey("reportWeek") && !smsPreferences.putUInt("reportWeek", week)) {
+    Logger::warn("SMS", "Cannot initialize weekly report");
+    return 0;
+  }
+  return week;
+}
+
+static WeeklySmsCounts weeklyCounts(const String &key) {
+  WeeklySmsCounts counts;
+  if (smsPreferences.isKey(key.c_str()) &&
+      smsPreferences.getBytes(key.c_str(), &counts, sizeof(counts)) != sizeof(counts)) {
+    Logger::warn("SMS", "Weekly counts unreadable");
+  }
+  return counts;
+}
+
+static void countSmsOutcome(const String &status) {
+  const uint32_t week = reportWeek();
+  if (!week) return;
+  const String key = "sms" + String(week);
+  WeeklySmsCounts counts = weeklyCounts(key);
+  if (status == "sent") counts.sent++;
+  else if (status == "timeout") counts.timedOut++;
+  else if (status == "failed") counts.failed++;
+  else if (status == "blocked") counts.blocked++;
+  else counts.unconfirmed++;
+  if (smsPreferences.putBytes(key.c_str(), &counts, sizeof(counts)) != sizeof(counts)) {
+    Logger::warn("SMS", "Weekly counts were not saved");
+  }
+}
+
+static String reportText(uint32_t week) {
+  const WeeklySmsCounts counts = weeklyCounts("sms" + String(week));
+  const String start = formatEventTime(week * weekSeconds - mondayOffset);
+  return "Week from " + start + "\nSent: " + counts.sent + "\nTimed out: " + counts.timedOut +
+         "\nFailed: " + counts.failed + "\nBlocked: " + counts.blocked + "\nUnconfirmed: " + counts.unconfirmed;
+}
+
+static void sendWeeklyReport() {
+  static unsigned long lastAttempt = 0;
+  static unsigned long interval = 60000UL;
+  if (!wifiManager.isStationConnected() || millis() - lastAttempt < interval) return;
+  lastAttempt = millis();
+  const uint32_t week = reportWeek();
+  if (!week) return;
+  const uint32_t due = smsPreferences.getUInt("reportWeek", week);
+  if (due >= week || wallClockEpochSeconds() + mondayOffset < (due + 1) * weekSeconds + 9UL * 3600) return;
+  if (!ntfyManager.notify("Weekly text message report", reportText(due))) {
+    Logger::warn("SMS", "Weekly notification failed, retrying in one hour");
+    interval = 3600000UL;
+    return;
+  }
+  interval = 60000UL;
+  if (smsPreferences.putUInt("reportWeek", due + 1)) {
+    smsPreferences.remove(("sms" + String(due)).c_str());
+    Logger::info("SMS", "Weekly report delivered");
+  } else {
+    Logger::warn("SMS", "Could not record weekly report delivery");
+    interval = 3600000UL;
+  }
+}
+
+static bool finishTextGateJob(const FirestoreJob &job, const String &status, const String &reason) {
+  if (!firebaseManager.updateSmsJobStatus(job, status, reason)) {
+    Logger::warn("SMS", ("Status write failed for " + job.id + " status=" + status).c_str());
     return false;
   }
+  countSmsOutcome(status);
+  return true;
+}
+
+static bool expireTextGateJob(const FirestoreJob &job) {
+  if (!finishTextGateJob(job, "timeout", "queue_timeout")) return false;
   Serial.println("[SMS] timeout job=" + job.id);
   return true;
 }
@@ -1041,16 +1117,16 @@ static bool processOtpJob() {
   String limitReason;
   if (normalizedNumber.length() == 0) {
     pushLog("otp failed", String(otpJob.id) + " invalid number");
-    firebaseManager.updateSmsJobStatus(otpJob, "failed", "number_invalid");
+    finishTextGateJob(otpJob, "failed", "number_invalid");
   } else if (isBlockedNumber(normalizedNumber, blockLists.outgoingSms, blockLists.outgoingSmsCount)) {
     pushLog("otp blocked", normalizedNumber + " blocked_outgoing");
-    firebaseManager.updateSmsJobStatus(otpJob, "blocked", "blocked_outgoing");
+    finishTextGateJob(otpJob, "blocked", "blocked_outgoing");
   } else if (wasRecentlySent(sendFingerprint(otpJob.id, otpJob.message))) {
     pushLog("otp loop guard", normalizedNumber + " duplicate within 15min — marked failed");
-    firebaseManager.updateSmsJobStatus(otpJob, "failed", "duplicate_guard");
+    finishTextGateJob(otpJob, "failed", "duplicate_guard");
   } else if (!rateLimitManager.canSend(limitReason)) {
     pushLog("otp failed", normalizedNumber + " rate limit (" + limitReason + ")");
-    firebaseManager.updateSmsJobStatus(otpJob, "failed", limitReason);
+    finishTextGateJob(otpJob, "failed", limitReason);
   } else {
     if (!firebaseManager.claimSmsJob(otpJob)) {
       Logger::warn("SMS", "TextGate verification claim failed, skipping send");
@@ -1065,13 +1141,13 @@ static bool processOtpJob() {
       recordSent(sendFingerprint(otpJob.id, otpJob.message));
       rateLimitManager.recordSend(wallClockEpochSeconds());
       pushCounterSnapshot();
-      if (!firebaseManager.updateSmsJobStatus(otpJob, "sent", String())) {
+      if (!finishTextGateJob(otpJob, "sent", String())) {
         pushLog("otp error", String("status write FAILED for ") + otpJob.id + ": " + firebaseManager.lastError());
       }
       firebaseManager.incrementDeviceCounter("totalSmsSent");
       pushLog("otp sent", String("verification code delivered to modem for ") + normalizedNumber);
     } else {
-      firebaseManager.updateSmsJobStatus(otpJob, "failed", "send_failed");
+      finishTextGateJob(otpJob, "failed", "send_failed");
       pushLog("otp failed", normalizedNumber + " send_failed");
     }
   }
@@ -1171,27 +1247,27 @@ static void driveSmsBatch() {
   bool didSend = false;
   if (normalizedNumber.length() == 0) {
     pushLog("sms failed", String("[") + progress + "] " + job.id + " invalid number");
-    firebaseManager.updateSmsJobStatus(job, "failed", "number_invalid");
+    finishTextGateJob(job, "failed", "number_invalid");
   } else if (!gatewayStatusKnown) {
     pushLog("sms failed", String("[") + progress + "] " + normalizedNumber + " device status unavailable");
-    firebaseManager.updateSmsJobStatus(job, "failed", "device_status_unavailable");
+    finishTextGateJob(job, "failed", "device_status_unavailable");
   } else if (!gatewayActive) {
     pushLog("sms blocked", String("[") + progress + "] " + normalizedNumber + " device inactive");
-    firebaseManager.updateSmsJobStatus(job, "blocked", "device_inactive");
+    finishTextGateJob(job, "blocked", "device_inactive");
   } else if (isBlockedNumber(normalizedNumber, blockLists.outgoingSms, blockLists.outgoingSmsCount)) {
     pushLog("sms blocked", String("[") + progress + "] " + normalizedNumber + " blocked_outgoing");
-    firebaseManager.updateSmsJobStatus(job, "blocked", "blocked_outgoing");
+    finishTextGateJob(job, "blocked", "blocked_outgoing");
     firebaseManager.incrementDeviceCounter("totalSmsBlockedOutgoing");
   } else if (!packageManager.isSmsAllowed(currentEpochSeconds())) {
     pushLog("sms failed", String("[") + progress + "] " + normalizedNumber + " package expired");
-    firebaseManager.updateSmsJobStatus(job, "failed", "package_expired");
+    finishTextGateJob(job, "failed", "package_expired");
   } else if (wasRecentlySent(sendFingerprint(job.id, job.message))) {
     // We already sent this exact job recently, yet it is pending again — its
     // status update must have failed to land (e.g. mis-routed doc id). Fail it
     // instead of re-sending so a broken write path can never loop the same SMS.
     pushLog("sms loop guard", String("[") + progress + "] " + normalizedNumber +
                                   " already sent <15min ago but still pending — marked failed (duplicate_guard)");
-    firebaseManager.updateSmsJobStatus(job, "failed", "duplicate_guard");
+    finishTextGateJob(job, "failed", "duplicate_guard");
   } else {
     String reason;
     if (!rateLimitManager.canSend(reason)) {
@@ -1225,13 +1301,13 @@ static void driveSmsBatch() {
       recordSent(sendFingerprint(job.id, job.message));
       rateLimitManager.recordSend(wallClockEpochSeconds());
       pushCounterSnapshot();
-      if (!firebaseManager.updateSmsJobStatus(job, "sent", String())) {
+      if (!finishTextGateJob(job, "sent", String())) {
         pushLog("sms error", String("status write FAILED for ") + job.id + ": " + firebaseManager.lastError());
       }
       firebaseManager.incrementDeviceCounter("totalSmsSent");
       pushLog("sms sent", String("[") + progress + "] sent to " + normalizedNumber);
     } else {
-      firebaseManager.updateSmsJobStatus(job, "failed", "send_failed");
+      finishTextGateJob(job, "failed", "send_failed");
       pushLog("sms failed", String("[") + progress + "] " + normalizedNumber + " send_failed");
     }
   }
@@ -1375,7 +1451,6 @@ static void refreshBlockLists() {
   lastBlockListSync = millis();
 }
 
-static Preferences smsPreferences;
 
 static void selectSmsProtocol(bool firebase) {
   if (webDashboard.firebaseSms.exchange(firebase) == firebase) return;
@@ -1566,6 +1641,11 @@ static void handleSerialCommand(String command) {
   }
   if (command == "url") {
     Serial.println(String("URL: ") + dashboardAddress());
+    return;
+  }
+  if (command == "report") {
+    const uint32_t week = reportWeek();
+    Serial.println(week ? reportText(week) : String("Waiting for network time"));
     return;
   }
   if (command == "status") {
@@ -1891,6 +1971,9 @@ static void reportOracleSms(const OracleSmsJob &job, SmsSubmission result) {
   const char *title = result == SmsSubmission::Sent ? "sms sent" :
                       result == SmsSubmission::Failed ? "sms failed" :
                       result == SmsSubmission::Expired ? "sms expired" : "sms unconfirmed";
+  countSmsOutcome(result == SmsSubmission::Sent ? "sent" :
+                  result == SmsSubmission::Failed ? "failed" :
+                  result == SmsSubmission::Expired ? "timeout" : "unknown");
   pushLog(title, String("Oracle job ") + job.id);
 }
 
@@ -1932,6 +2015,7 @@ void loop() {
     }
   }
   firebaseManager.pollCommands();
+  if (!awaitingSmsBody && !smsBatchCount) sendWeeklyReport();
 
   if (firebaseManager.isReady() && millis() - lastRuntimeSettingsSync >= runtimeSettingsSyncIntervalMs) {
     syncRuntimeSettingsFromCloud("periodic");
